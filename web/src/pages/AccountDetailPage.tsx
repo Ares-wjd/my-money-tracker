@@ -135,10 +135,10 @@ export function AccountDetailPage() {
         <button onClick={() => setDialog({ kind: 'account' })}>계좌 편집</button>
       </div>
 
-      <Card>
-        {/* 핵심 3개(투자금·수익금·수익률)를 크게, 나머지는 아래 한 줄로 */}
+      {/* 스톤 테마 (v2.18, 시안 계좌 상세): 요약 카드 (진한 테두리) · 평가금 · 투자금·수익금·수익률 3칸 */}
+      <Card className="hero">
         <span className="muted">평가금</span>
-        <span className="big">{won(summary.valueKrw)}</span>
+        <span className="hero-value">{won(summary.valueKrw)}</span>
         <div className="stats">
           <Stat label="투자금" value={won(summary.investedKrw)} />
           <Stat label="수익금" value={signedWon(summary.profitKrw)} valueClass={profitClass(summary.profitKrw)} />

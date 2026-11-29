@@ -16,6 +16,9 @@ import com.mymoneytracker.app.ui.common.fabContentColor
 import com.mymoneytracker.app.ui.common.GoalProgressBar
 import com.mymoneytracker.app.ui.common.InkCard
 import com.mymoneytracker.app.ui.common.appCardColors
+import com.mymoneytracker.app.ui.common.cardTitleStyle
+import com.mymoneytracker.app.ui.theme.LocalMoneyColors
+import com.mymoneytracker.app.ui.common.appCardBorder
 import com.mymoneytracker.core.goals.GoalUnit
 import com.mymoneytracker.core.goals.SavingsSummary
 import kotlin.math.roundToLong
@@ -76,18 +79,16 @@ fun GoalsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item {
+                    // 스톤 테마 (v2.18, 시안 목표): 요약 카드에 잔액 합계 · 이번 달 넣을 금액을 같은 크기로
                     InkCard {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Column(Modifier.weight(1f)) {
-                                Text("이번 달 넣을 금액", style = MaterialTheme.typography.labelLarge, color = LocalContentColor.current.copy(alpha = 0.8f))
-                                Text(
-                                    MoneyFormat.won(current.summaries.sumOf { it.totalMonthlyPayment }),
-                                    style = MaterialTheme.typography.headlineSmall,
-                                )
+                                Text("통장 잔액 합계", style = MaterialTheme.typography.labelLarge, color = LocalMoneyColors.current.heroLabel)
+                                Text(MoneyFormat.won(current.accounts.sumOf { it.balance }), style = MaterialTheme.typography.headlineSmall)
                             }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text("통장 잔액 합계", style = MaterialTheme.typography.labelMedium, color = LocalContentColor.current.copy(alpha = 0.8f))
-                                Text(MoneyFormat.won(current.accounts.sumOf { it.balance }), style = MaterialTheme.typography.titleSmall)
+                            Column(Modifier.weight(1f)) {
+                                Text("이번 달 넣을 금액", style = MaterialTheme.typography.labelLarge, color = LocalMoneyColors.current.heroLabel)
+                                Text(MoneyFormat.won(current.summaries.sumOf { it.totalMonthlyPayment }), style = MaterialTheme.typography.headlineSmall)
                             }
                         }
                     }
@@ -104,14 +105,16 @@ fun GoalsScreen(
 @Composable
 private fun SavingsSummaryCard(summary: SavingsSummary, onClick: () -> Unit) {
     val account = summary.account
-    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = appCardColors()) {
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = appCardColors(), border = appCardBorder()) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
-                    Text(account.name, style = MaterialTheme.typography.titleMedium)
+                    Text(account.name, style = cardTitleStyle())
+                    // 잔액을 크게 (v2.18)
+                    Text(MoneyFormat.won(account.balance), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 4.dp))
                     Text(
-                        "연 ${MoneyFormat.decimal(account.annualRate * 100, 2)}% · 잔액 ${MoneyFormat.won(account.balance)}" +
-                            (account.balanceDate?.let { " (${it.monthValue}.${it.dayOfMonth})" } ?: ""),
+                        "연 ${MoneyFormat.decimal(account.annualRate * 100, 2)}%" +
+                            (account.balanceDate?.let { " · ${it.monthValue}.${it.dayOfMonth} 기준" } ?: ""),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.HorizontalDivider
+import com.mymoneytracker.app.ui.theme.LocalMoneyColors
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,20 +47,23 @@ internal fun AccountSummaryCard(
     onAddRecord: (RecordType) -> Unit,
 ) {
     val accountId = summary.account.id
-    SectionCard {
+    // 스톤 테마 (v2.18, 시안 계좌 상세): 요약 카드 (진한 테두리) · 평가금 · 구분선 · 투자금·수익금·수익률 3칸
+    SectionCard(highlighted = true) {
         // 핵심 3개(투자금·수익금·수익률)를 크게, 나머지는 아래 한 줄로
-        Text("평가금", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("평가금", style = MaterialTheme.typography.labelLarge, color = LocalMoneyColors.current.heroLabel)
         Text(MoneyFormat.won(summary.valueKrw), style = MaterialTheme.typography.headlineMedium)
-        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatTile("투자금", MoneyFormat.won(summary.investedKrw), Modifier.weight(1f), shortValue = MoneyFormat.shortWon(summary.investedKrw))
+        HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatTile("투자금", MoneyFormat.won(summary.investedKrw), Modifier.weight(1f), onHero = true, shortValue = MoneyFormat.shortWon(summary.investedKrw))
             StatTile(
                 "수익금",
                 MoneyFormat.signedWon(summary.profitKrw),
                 Modifier.weight(1f),
                 valueColor = profitColor(summary.profitKrw),
+                onHero = true,
                 shortValue = (if (summary.profitKrw > 0) "+" else "") + MoneyFormat.shortWon(summary.profitKrw),
             )
-            StatTile("수익률", MoneyFormat.rate(summary.returnRate), Modifier.weight(0.8f), valueColor = profitColor(summary.returnRate))
+            StatTile("수익률", MoneyFormat.rate(summary.returnRate), Modifier.weight(0.8f), valueColor = profitColor(summary.returnRate), onHero = true)
         }
         if (summary.returnRate == null) {
             // 투자금이 0원 이하면 수익률을 계산할 수 없다 → 이유 (입금 기록이 없을 때만 바로가기)

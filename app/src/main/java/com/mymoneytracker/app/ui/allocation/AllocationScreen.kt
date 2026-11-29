@@ -68,6 +68,7 @@ import com.mymoneytracker.app.ui.common.SegmentedPills
 import com.mymoneytracker.app.ui.common.TickerBadge
 import com.mymoneytracker.app.ui.common.WarningText
 import com.mymoneytracker.app.ui.common.appCardColors
+import com.mymoneytracker.app.ui.common.appCardBorder
 import com.mymoneytracker.app.ui.common.paletteColor
 import com.mymoneytracker.core.MoneyFormat
 import com.mymoneytracker.core.portfolio.AllocationCalculator
@@ -328,7 +329,7 @@ private fun AllocationContent(
 /** 사고팔기의 해외 양도세 한도 요약. */
 @Composable
 private fun TaxSummary(tax: TaxResult) {
-    Card(Modifier.fillMaxWidth().padding(top = 8.dp), shape = MaterialTheme.shapes.medium, colors = appCardColors()) {
+    Card(Modifier.fillMaxWidth().padding(top = 8.dp), shape = MaterialTheme.shapes.medium, colors = appCardColors(), border = appCardBorder()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("해외 양도세 한도 (연 공제 250만원, 계산 한도 ${MoneyFormat.manwon(tax.limitKrw)})", style = MaterialTheme.typography.labelLarge)
             LabeledValue("올해 해외 실현손익 " + if (tax.estimated) "(추정, 환율 일부 없음)" else "(추정)", MoneyFormat.signedWon(tax.realizedKrw))

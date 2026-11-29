@@ -53,6 +53,7 @@ import com.mymoneytracker.app.ui.PortfolioViewModel
 import com.mymoneytracker.app.ui.common.AppFilterChip
 import com.mymoneytracker.app.ui.common.ConfirmDialog
 import com.mymoneytracker.app.ui.common.appCardColors
+import com.mymoneytracker.app.ui.common.appCardBorder
 import com.mymoneytracker.app.ui.common.DeleteButton
 import com.mymoneytracker.app.ui.common.LoadingBox
 import com.mymoneytracker.app.ui.common.NumberField
@@ -226,7 +227,7 @@ private fun AllocationForm(
             Switch(checked = includeCash, onCheckedChange = { includeCash = it })
         }
         // 허용 범위 (5/25 룰): 허용 편차 = min(A, 목표 × R)
-        Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = appCardColors()) {
+        Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = appCardColors(), border = appCardBorder()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("허용 범위 (벗어나면 부족·초과로 강조)", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
@@ -280,7 +281,7 @@ private fun AllocationForm(
         }
 
         // 매수 단위 일괄 적용
-        Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = appCardColors()) {
+        Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = appCardColors(), border = appCardBorder()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("매수 단위 일괄 적용", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -420,7 +421,7 @@ private fun AllocationForm(
             val addKey = addCode.trim().takeIf { it.isNotEmpty() }?.let { AllocationCalculator.manualKey(addForeign, it) }
             val addProblem = if (addKey != null && addKey in items) "이미 목록에 있는 종목입니다." else null
             val canAdd = (addName.isNotBlank() || addCode.isNotBlank()) && addProblem == null && !bad(addPrice)
-            Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = appCardColors()) {
+            Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = appCardColors(), border = appCardBorder()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("계좌에 없는 종목 직접 추가", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -66,62 +66,43 @@ export function HoldingDetailPage() {
       {currency === 'USD' && <CurrencyToggle mode={displayCurrency} usdKrw={data.usdKrw} onChange={setDisplayCurrency} />}
 
       <div className="grid-2">
+        {/* 스톤 테마 (v2.18, 시안 종목 상세): 현재가 + 핵심 6칸, 나머지는 옆 카드 */}
         <Card className="hero">
-          <span className="hero-label">평가금</span>
-          <span className="hero-value">{v.marketValue === null ? '가격 입력 필요' : shown(v.marketValue)}</span>
-          {currency === 'USD' && (
-            <span className="hero-foot">
-              {displayCurrency === 'FOREIGN'
-                ? `원화 환산 ${v.marketValueKrw === null ? '환율 필요' : won(v.marketValueKrw)}`
-                : `달러 기준 ${v.marketValue === null ? '-' : usd(v.marketValue)}`}
-            </span>
-          )}
-          <div className="stats">
+          <span className="hero-label">현재가{perUnit}</span>
+          <span className="hero-value">{v.price ? shown(v.price.price) : '가격 입력 필요'}</span>
+          <span className={`small strong ${today !== null && data.todayLive(v) ? profitClass(today) : 'muted'}`}>
+            {[today !== null && `오늘 ${formatRate(today)}${data.todayLive(v) ? '' : ' (장 쉬는 중)'}`, v.price?.date && formatDate(v.price.date)].filter(Boolean).join(' · ')}
+          </span>
+          <div className="stats stats-2">
+            <div className="stat"><span className="stat-label">보유 수량</span><span className="stat-value">{decimal(p.quantity) + (holding.assetType === 'GOLD' ? 'g' : '')}</span></div>
+            <div className="stat"><span className="stat-label">평균 단가</span><span className="stat-value">{krw ? won(krw.averagePriceKrw) : shown(p.averagePrice)}</span></div>
+            <div className="stat"><span className="stat-label">평가금</span><span className="stat-value">{v.marketValue === null ? '-' : shown(v.marketValue)}</span></div>
+            <div className="stat"><span className="stat-label">매입금액</span><span className="stat-value">{krw ? won(krw.costBasisKrw) : shown(p.costBasis)}</span></div>
             <div className="stat">
-              <span className="stat-label">평가손익</span>
-              <span className="stat-value">{unrealized === null ? '-' : signedAmount(c.currency, unrealized)}</span>
+              <span className="stat-label">평가 손익</span>
+              <span className={`stat-value ${profitClass(unrealized)}`}>{unrealized === null ? '-' : signedAmount(c.currency, unrealized)}{rate !== null && ` ${formatRate(rate)}`}</span>
             </div>
-            <div className="stat">
-              <span className="stat-label">{rateLabel} (배당 미포함)</span>
-              <span className="stat-value">{formatRate(rate)}</span>
-            </div>
-            <div className="stat">
-              <span className="stat-label">{rateLabel} (배당 포함)</span>
-              <span className="stat-value">{formatRate(rateWithDividends)}</span>
-            </div>
-            {today !== null && (
-              <div className="stat">
-                <span className="stat-label">{data.todayLive(v) ? '오늘 수익률' : '오늘 수익률 (장 쉬는 중)'}</span>
-                <span className={`stat-value ${data.todayLive(v) ? '' : 'muted'}`}>{formatRate(today)}</span>
-              </div>
-            )}
-            {krw && (
-              <>
-                <div className="stat">
-                  <span className="stat-label">주가 손익</span>
-                  <span className="stat-value">{krw.stockProfitKrw === null ? '-' : signedWon(krw.stockProfitKrw)}</span>
-                </div>
-                <div className="stat">
-                  <span className="stat-label">환차익</span>
-                  <span className="stat-value">{signedWon(krw.fxProfitKrw)}</span>
-                </div>
-              </>
-            )}
+            <div className="stat"><span className="stat-label">누적 배당</span><span className="stat-value">{krw ? won(krw.dividendsKrw) : shown(p.dividends)}</span></div>
           </div>
         </Card>
-        <Card>
-          <Row label="보유 수량" value={decimal(p.quantity) + (holding.assetType === 'GOLD' ? 'g' : '')} />
-          <Row label={`평균단가${perUnit}`} value={krw ? `${won(krw.averagePriceKrw)} (매수일 환율)` : shown(p.averagePrice)} />
-          <Row label="매입금액" value={krw ? won(krw.costBasisKrw) : shown(p.costBasis)} />
-          <Row label={`현재가${perUnit}`} value={v.price ? shown(v.price.price) + (v.price.date ? ` (${formatDate(v.price.date)})` : '') : '없음'} />
-          <button className="text-button align-start" onClick={() => setDialog({ kind: 'price' })}>현재가 직접 입력</button>
-          <Row label="누적 배당" value={krw ? won(krw.dividendsKrw) : shown(p.dividends)} />
+        <Card title="자세히">
+          {currency === 'USD' && (
+            <Row
+              label={displayCurrency === 'FOREIGN' ? '원화 환산' : '달러 기준'}
+              value={displayCurrency === 'FOREIGN' ? (v.marketValueKrw === null ? '환율 필요' : won(v.marketValueKrw)) : v.marketValue === null ? '-' : usd(v.marketValue)}
+            />
+          )}
+          {krw && <Row label="주가 손익" value={krw.stockProfitKrw === null ? '-' : signedWon(krw.stockProfitKrw)} />}
+          {krw && <Row label="환차익" value={signedWon(krw.fxProfitKrw)} />}
+          <Row label={`${rateLabel} (배당 미포함)`} value={formatRate(rate)} />
+          <Row label={`${rateLabel} (배당 포함)`} value={formatRate(rateWithDividends)} />
           <Row
             label="실현손익"
             value={krw ? signedWon(krw.realizedProfitKrw) : shownSigned(p.realizedProfit)}
             valueClass={profitClass(krw ? krw.realizedProfitKrw : p.realizedProfit)}
           />
           <Row label="수수료·세금 합계" value={krw ? won(krw.feesAndTaxesKrw) : shown(p.feesAndTaxes)} />
+          <button className="text-button align-start" onClick={() => setDialog({ kind: 'price' })}>현재가 직접 입력</button>
           {missingTradeFx && <p className="warning">매매일 환율이 아직 없어 오늘 환율로 단순 환산했습니다. 폰 앱을 열면 환율을 받아 와 반영됩니다.</p>}
           {/* 종목 숨기기 (v2.17): 0주일 때만 */}
           {holding.hidden ? (
@@ -143,7 +124,7 @@ export function HoldingDetailPage() {
         action={
           <div className="toggle-row">
             {/* 한투 연결 계좌는 매수·매도를 불러오므로 직접 추가하지 않는다. */}
-            {!linked && <button onClick={() => setDialog({ kind: 'record', type: 'BUY', existing: null })}>매수</button>}
+            {!linked && <button className="primary" onClick={() => setDialog({ kind: 'record', type: 'BUY', existing: null })}>매수</button>}
             {!linked && <button onClick={() => setDialog({ kind: 'record', type: 'SELL', existing: null })}>매도</button>}
             <button onClick={() => setDialog({ kind: 'record', type: 'DIVIDEND', existing: null })}>배당</button>
           </div>

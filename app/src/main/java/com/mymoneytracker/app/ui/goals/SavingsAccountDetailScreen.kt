@@ -63,6 +63,7 @@ import com.mymoneytracker.app.ui.common.fabContentColor
 import com.mymoneytracker.app.ui.common.DateField
 import com.mymoneytracker.app.ui.common.GoalProgressBar
 import com.mymoneytracker.app.ui.common.appCardColors
+import com.mymoneytracker.app.ui.common.appCardBorder
 import com.mymoneytracker.app.ui.common.LabeledValue
 import com.mymoneytracker.app.ui.common.LoadingBox
 import com.mymoneytracker.app.ui.common.MoneyField
@@ -307,7 +308,7 @@ private fun SavingsDetailContent(
             }
             if (showCompleted) {
                 items(summary.completed, key = { "done:" + it.id }) { goal ->
-                    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = appCardColors()) {
+                    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = appCardColors(), border = appCardBorder()) {
                         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(goal.name, style = MaterialTheme.typography.bodyLarge)
@@ -346,7 +347,7 @@ private fun ProgressRow(rate: Double) {
 @Composable
 private fun GoalCard(progress: GoalProgress, onClick: () -> Unit, onSpend: () -> Unit, onComplete: () -> Unit) {
     val goal = progress.goal
-    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = appCardColors()) {
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = appCardColors(), border = appCardBorder()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             GoalBody(progress)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -394,7 +395,7 @@ private fun GroupCard(
     onEdit: () -> Unit,
 ) {
     val combined = unit.combined
-    Card(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = appCardColors()) {
+    Card(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = appCardColors(), border = appCardBorder()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

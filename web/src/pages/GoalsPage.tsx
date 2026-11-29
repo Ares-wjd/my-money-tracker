@@ -143,14 +143,15 @@ export function GoalsPage() {
       ) : (
         <>
           <section className="card ink">
-            <div className="ink-row">
+            {/* 스톤 테마 (v2.18, 시안 목표): 잔액 합계 · 이번 달 넣을 금액을 같은 크기로 */}
+            <div className="ink-row ink-even">
+              <div>
+                <span className="hero-label">통장 잔액 합계</span>
+                <span className="hero-value">{won(totalBalance)}</span>
+              </div>
               <div>
                 <span className="hero-label">이번 달 넣을 금액</span>
                 <span className="hero-value">{won(totalMonthly)}</span>
-              </div>
-              <div className="end">
-                <span className="hero-label">통장 잔액 합계</span>
-                <span className="strong">{won(totalBalance)}</span>
               </div>
             </div>
           </section>

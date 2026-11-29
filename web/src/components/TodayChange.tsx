@@ -70,6 +70,30 @@ function MarketRow({ move, nowMs }: { move: MarketMove; nowMs: number }) {
   );
 }
 
+/** 홈의 시장 작은 카드 3개 (v2.18 시안): 이름 · 상태 · 변동 (환율은 값) · 금액. 누르면 시장별 변동 화면. */
+export function MarketTiles({ change }: { change: TodayChange }) {
+  return (
+    <>
+      {change.markets.map((m) => {
+        const fx = m.state.group === 'FX';
+        return (
+          <Link key={m.state.group} to="/today" className="card market-tile" aria-label={`${MARKET_GROUP_LABEL[m.state.group]} 시장별 변동 자세히`}>
+            <span className="market-tile-head"><strong>{MARKET_GROUP_LABEL[m.state.group]}</strong><MarketChip move={m} /></span>
+            <span className={`market-tile-value ${fx ? '' : valueClass(m)}`}>
+              {fx ? (m.fxTo === null ? '-' : decimal(m.fxTo, 1)) : m.rate === null ? '-' : rate(m.rate)}
+            </span>
+            <span className="muted small">
+              {fx
+                ? m.fxTo !== null && m.fxFrom !== null ? `${m.fxTo - m.fxFrom > 0 ? '+' : ''}${decimal(m.fxTo - m.fxFrom, 1)}원` : ''
+                : m.changeKrw === null ? '시세 없음' : signedWon(m.changeKrw)}
+            </span>
+          </Link>
+        );
+      })}
+    </>
+  );
+}
+
 /** 홈의 시장별 변동 카드 (항상 전체 기준). */
 export function TodayCard({ change, nowMs }: { change: TodayChange; nowMs: number }) {
   return (

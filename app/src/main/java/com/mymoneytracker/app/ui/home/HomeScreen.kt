@@ -1,6 +1,8 @@
 package com.mymoneytracker.app.ui.home
 
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.font.FontWeight
+import com.mymoneytracker.app.ui.theme.LocalMoneyColors
 import java.time.LocalDate
 import com.mymoneytracker.core.portfolio.Dividends
 import androidx.compose.foundation.layout.Arrangement
@@ -181,27 +183,48 @@ private fun HomeContent(
 
         item {
             SectionCard(highlighted = true) {
-                Text("투자 자산 평가금", style = MaterialTheme.typography.labelLarge, color = LocalContentColor.current.copy(alpha = 0.95f))
+                // 스톤 테마 (v2.18, 시안 홈): 총 평가금 · 수익 · 투자금 · 오늘
+                val heroLabel = LocalMoneyColors.current.heroLabel
+                Text("총 평가금", style = MaterialTheme.typography.labelLarge, color = heroLabel)
                 Text(
                     MoneyFormat.won(summary.valueKrw),
                     style = MaterialTheme.typography.headlineMedium,
                 )
-                ProfitPill(
-                    // 수익률을 계산할 수 없으면(투자금 0) "· -" 대신 수익금만
-                    MoneyFormat.signedWon(summary.profitKrw) + (summary.returnRate?.let { " · " + MoneyFormat.rate(it) } ?: ""),
-                    summary.profitKrw,
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        // 수익률을 계산할 수 없으면(투자금 0) 수익금만
+                        MoneyFormat.signedWon(summary.profitKrw) + (summary.returnRate?.let { " " + MoneyFormat.rate(it) } ?: ""),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = profitColor(summary.profitKrw),
+                    )
+                    Text("투자금 ${MoneyFormat.won(summary.investedKrw)}", style = MaterialTheme.typography.bodySmall, color = heroLabel)
+                }
+                Text(
+                    "배당 미포함 ${MoneyFormat.rate(summary.returnRateExDividends)} · 누적 배당 ${MoneyFormat.won(summary.dividendsKrw)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = heroLabel,
                 )
+                todayChange?.let { change ->
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(Modifier.fillMaxWidth().clickable(onClick = onOpenToday), verticalAlignment = Alignment.CenterVertically) {
+                        Text("오늘", style = MaterialTheme.typography.bodyMedium, color = heroLabel, modifier = Modifier.weight(1f))
+                        val todayColor = if (change.live) profitColor(change.totalKrw) else heroLabel
+                        Text(
+                            MoneyFormat.signedWon(change.totalKrw) + (change.rate?.let { " " + MoneyFormat.rate(it) } ?: ""),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = todayColor,
+                        )
+                    }
+                }
                 if (periodText.isNotEmpty()) {
                     Text(
                         "$periodText ›",
                         style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.padding(top = 8.dp).clickable(onClick = onOpenPeriod),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(top = 6.dp).clickable(onClick = onOpenPeriod),
                     )
-                }
-                Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatTile("투자금", MoneyFormat.won(summary.investedKrw), Modifier.weight(1f), onHero = true)
-                    StatTile("배당 미포함", MoneyFormat.rate(summary.returnRateExDividends), Modifier.weight(1f), onHero = true)
-                    StatTile("누적 배당", MoneyFormat.won(summary.dividendsKrw), Modifier.weight(1f), onHero = true)
                 }
                 val footnote = listOfNotNull(
                     current.usdKrw?.let { rate ->
@@ -214,8 +237,8 @@ private fun HomeContent(
                     Text(
                         footnote,
                         style = MaterialTheme.typography.labelMedium,
-                        color = LocalContentColor.current.copy(alpha = 0.9f),
-                        modifier = Modifier.padding(top = 8.dp),
+                        color = LocalMoneyColors.current.heroLabel,
+                        modifier = Modifier.padding(top = 4.dp),
                     )
                 }
             }

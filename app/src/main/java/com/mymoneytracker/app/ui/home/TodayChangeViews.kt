@@ -61,6 +61,8 @@ import kotlinx.coroutines.delay
 import java.time.ZonedDateTime
 import kotlin.math.abs
 import com.mymoneytracker.app.ui.theme.LocalDarkTheme
+import com.mymoneytracker.app.ui.theme.SerifKr
+import androidx.compose.foundation.border
 import com.mymoneytracker.app.ui.common.cardTitleStyle
 
 // 시장별 변동 (v2.10): 홈 카드와 상세 화면. 시장마다 지금(또는 마지막) 일봉 하나, 상태 표시, 쉬는 시장은 회색.
@@ -177,23 +179,47 @@ private fun TodayTotal(change: TodayChange) {
     )
 }
 
-/** 홈의 시장별 변동 카드 (항상 전체 기준). */
+/** 홈의 시장별 변동 (v2.18 시안): 국내 · 미국 · 환율 작은 카드 3개 (항상 전체 기준). 누르면 시장별 변동 화면. */
 @Composable
 fun TodayChangeCard(change: TodayChange, now: ZonedDateTime, onOpen: () -> Unit) {
-    SectionCard(Modifier.clickable(onClick = onOpen)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("시장별 변동", style = cardTitleStyle(), modifier = Modifier.weight(1f))
-            Text(
-                "${MarketClock.dayText(now.toLocalDate())} %02d:%02d ›".format(now.hour, now.minute),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        TodayTotal(change)
-        change.markets.forEach { move ->
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            MarketRow(move, now)
-        }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        change.markets.forEach { move -> MarketTile(move, now, onOpen, Modifier.weight(1f)) }
+    }
+}
+
+/** 시장 작은 카드: 이름 · 상태 · 변동 (환율은 값) · 다음 장. 쉬는 시장은 회색. */
+@Composable
+private fun MarketTile(move: MarketMove, now: ZonedDateTime, onOpen: () -> Unit, modifier: Modifier) {
+    val grey = MaterialTheme.colorScheme.onSurfaceVariant
+    val fx = move.group == MarketGroup.FX
+    val color = when {
+        fx -> MaterialTheme.colorScheme.onSurface
+        move.live -> profitColor(move.changeKrw)
+        else -> grey
+    }
+    Column(
+        modifier
+            .clip(MaterialTheme.shapes.large)
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
+            .clickable(onClick = onOpen)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(move.group.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        MarketChip(move)
+        Text(
+            if (fx) move.fxTo?.let { MoneyFormat.decimal(it, 1) } ?: "-" else move.rate?.let { MoneyFormat.rate(it) } ?: "-",
+            style = MaterialTheme.typography.titleMedium.copy(fontFamily = SerifKr, fontWeight = FontWeight.Bold),
+            color = color,
+            maxLines = 1,
+        )
+        Text(
+            if (fx) move.fxTo?.let { to -> move.fxFrom?.let { "${signedDecimal(to - it)}원" } } ?: "" else move.changeKrw?.let { MoneyFormat.shortWon(it) } ?: "시세 없음",
+            style = MaterialTheme.typography.labelSmall,
+            color = grey,
+            maxLines = 1,
+        )
     }
 }
 

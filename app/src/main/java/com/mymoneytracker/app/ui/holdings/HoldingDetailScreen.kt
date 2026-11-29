@@ -17,6 +17,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import com.mymoneytracker.app.ui.common.TickerBadge
+import com.mymoneytracker.app.ui.common.StatTile
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.Button
+import com.mymoneytracker.app.ui.theme.LocalMoneyColors
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -157,73 +163,78 @@ private fun HoldingDetailContent(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        // 스톤 테마 (v2.18, 시안 종목 상세): 배지 줄 · 요약 카드 (현재가 + 핵심 6칸) · 자세히 카드
         item {
-            Text(
-                listOfNotNull(holding.market.label, holding.assetType.label, holding.code.ifBlank { null }).joinToString(" · "),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TickerBadge(holding.code, holding.name, holding.market, holding.assetType)
+                Text(
+                    listOfNotNull(holding.assetType.label, holding.market.label, data.account(holding.accountId)?.name).joinToString(" · "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         if (currency == Currency.USD) {
             item { HoldingCurrencyToggle(displayCurrency, data.usdKrw, onSelectDisplayCurrency) }
         }
         item {
-            // 초록 바탕 위에서는 빨강·파랑 대신 카드 글자색과 ▲▼ 로 수익/손실을 나타낸다 (글자 대비 확보)
             SectionCard(highlighted = true) {
-                LabeledValue(
-                    "평가금",
-                    valuation.marketValue?.let(::shown) ?: "가격 입력 필요",
-                    bold = true,
+                val heroLabel = LocalMoneyColors.current.heroLabel
+                Text("현재가$perUnit", style = MaterialTheme.typography.labelLarge, color = heroLabel)
+                Text(valuation.price?.let { shown(it.price) } ?: "가격 입력 필요", style = MaterialTheme.typography.headlineMedium)
+                val today = data.todayRate(valuation)
+                val live = data.todayLive(valuation)
+                Text(
+                    listOfNotNull(
+                        today?.let { "오늘 ${MoneyFormat.rate(it)}" + if (live) "" else " (장 쉬는 중)" },
+                        valuation.price?.date?.let { formatDate(it) },
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (today != null && live) profitColor(today) else heroLabel,
                 )
-                if (currency != Currency.KRW && displayCurrency == DisplayCurrency.FOREIGN) {
-                    LabeledValue("원화 환산", valuation.marketValueKrw?.let { MoneyFormat.won(it) } ?: "환율 필요")
-                } else if (currency != Currency.KRW) {
-                    LabeledValue("달러 기준", valuation.marketValue?.let { MoneyFormat.usd(it) } ?: "-")
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatTile("보유 수량", MoneyFormat.decimal(position.quantity) + holding.assetType.unit, Modifier.weight(1f), onHero = true)
+                    StatTile("평균 단가", krw?.let { MoneyFormat.won(it.averagePriceKrw) } ?: shown(position.averagePrice), Modifier.weight(1f), onHero = true)
                 }
-                LabeledValue(
-                    "평가손익",
-                    unrealized?.let { MoneyFormat.signedAmount(conversion.currency, it) } ?: "-",
-                )
-                if (krw != null) {
-                    LabeledValue("└ 주가 손익", krw.stockProfitKrw?.let { MoneyFormat.signedWon(it) } ?: "-")
-                    LabeledValue("└ 환차익", MoneyFormat.signedWon(krw.fxProfitKrw))
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatTile("평가금", valuation.marketValue?.let(::shown) ?: "-", Modifier.weight(1f), onHero = true)
+                    StatTile("매입금액", krw?.let { MoneyFormat.won(it.costBasisKrw) } ?: shown(position.costBasis), Modifier.weight(1f), onHero = true)
                 }
-                val rateLabel = if (displayCurrency == DisplayCurrency.KRW && currency == Currency.USD && krw != null) "원화 수익률" else "수익률"
-                LabeledValue("$rateLabel (배당 미포함)", MoneyFormat.rate(returnRate))
-                LabeledValue(
-                    "$rateLabel (배당 포함)",
-                    MoneyFormat.rate(returnRateWithDividends),
-                )
-                data.todayRate(valuation)?.let { today ->
-                    // 그 시장이 쉬는 중이면 마지막 일봉 등락률 (회색)
-                    val live = data.todayLive(valuation)
-                    LabeledValue(
-                        if (live) "오늘 수익률" else "오늘 수익률 (장 쉬는 중)",
-                        MoneyFormat.rate(today),
-                        valueColor = if (live) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant,
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatTile(
+                        "평가 손익",
+                        (unrealized?.let { MoneyFormat.signedAmount(conversion.currency, it) } ?: "-") + (returnRate?.let { " " + MoneyFormat.rate(it) } ?: ""),
+                        Modifier.weight(1f),
+                        valueColor = profitColor(unrealized),
+                        onHero = true,
                     )
+                    StatTile("누적 배당", krw?.let { MoneyFormat.won(it.dividendsKrw) } ?: shown(position.dividends), Modifier.weight(1f), onHero = true)
                 }
                 if (missingTradeFx) {
                     Text(
                         "매매일 환율이 아직 없어 오늘 환율로 단순 환산했습니다 (한투가 연결되어 있으면 자동으로 받아 옵니다).",
                         style = MaterialTheme.typography.bodySmall,
+                        color = heroLabel,
                     )
                 }
             }
         }
         item {
-            SectionCard {
-                LabeledValue("보유 수량", MoneyFormat.decimal(position.quantity) + holding.assetType.unit)
-                LabeledValue("평균단가$perUnit", krw?.let { MoneyFormat.won(it.averagePriceKrw) + " (매수일 환율)" } ?: shown(position.averagePrice))
-                LabeledValue("매입금액", krw?.let { MoneyFormat.won(it.costBasisKrw) } ?: shown(position.costBasis))
-                LabeledValue(
-                    "현재가$perUnit",
-                    valuation.price?.let { p ->
-                        shown(p.price) + (p.date?.let { " (${formatDate(it)})" } ?: "")
-                    } ?: "없음",
-                )
-                TextButton(onClick = onEditPrice) { Text("현재가 직접 입력") }
-                LabeledValue("누적 배당", krw?.let { MoneyFormat.won(it.dividendsKrw) } ?: shown(position.dividends))
+            SectionCard(title = "자세히") {
+                if (currency != Currency.KRW && displayCurrency == DisplayCurrency.FOREIGN) {
+                    LabeledValue("원화 환산", valuation.marketValueKrw?.let { MoneyFormat.won(it) } ?: "환율 필요")
+                } else if (currency != Currency.KRW) {
+                    LabeledValue("달러 기준", valuation.marketValue?.let { MoneyFormat.usd(it) } ?: "-")
+                }
+                if (krw != null) {
+                    LabeledValue("주가 손익", krw.stockProfitKrw?.let { MoneyFormat.signedWon(it) } ?: "-")
+                    LabeledValue("환차익", MoneyFormat.signedWon(krw.fxProfitKrw))
+                }
+                val rateLabel = if (displayCurrency == DisplayCurrency.KRW && currency == Currency.USD && krw != null) "원화 수익률" else "수익률"
+                LabeledValue("$rateLabel (배당 미포함)", MoneyFormat.rate(returnRate))
+                LabeledValue("$rateLabel (배당 포함)", MoneyFormat.rate(returnRateWithDividends))
                 val realized = krw?.realizedProfitKrw
                 LabeledValue(
                     "실현손익",
@@ -231,12 +242,13 @@ private fun HoldingDetailContent(
                     valueColor = profitColor(realized ?: position.realizedProfit),
                 )
                 LabeledValue("수수료·세금 합계", krw?.let { MoneyFormat.won(it.feesAndTaxesKrw) } ?: shown(position.feesAndTaxes))
+                TextButton(onClick = onEditPrice) { Text("현재가 직접 입력") }
             }
         }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!linked) {
-                    OutlinedButton(onClick = { onAddRecord(RecordType.BUY) }, modifier = Modifier.weight(1f)) { Text("매수") }
+                    Button(onClick = { onAddRecord(RecordType.BUY) }, modifier = Modifier.weight(1f)) { Text("매수") }
                     OutlinedButton(onClick = { onAddRecord(RecordType.SELL) }, modifier = Modifier.weight(1f)) { Text("매도") }
                 }
                 OutlinedButton(onClick = { onAddRecord(RecordType.DIVIDEND) }, modifier = Modifier.weight(1f)) { Text("배당") }

@@ -67,6 +67,10 @@ fun SectionCard(
     }
 }
 
+/** 카드 테두리 (v2.18): 얇은 선. 직접 만든 Card 에도 같이 쓴다. */
+@Composable
+fun appCardBorder() = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+
 @Composable
 fun appCardColors() = CardDefaults.cardColors(
     containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,

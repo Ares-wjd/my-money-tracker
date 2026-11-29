@@ -3,9 +3,9 @@ import { formatShortDate } from '../core/dates';
 import { decimal, rate, signedWon, won } from '../core/format';
 import { useAppData } from '../data/DataContext';
 import { AssetChart } from '../components/AssetChart';
-import { TodayCard } from '../components/TodayChange';
+import { MarketTiles } from '../components/TodayChange';
 import { HomeDividendCard } from '../components/Dividend';
-import { Badge, Card, ListLink, Stat, Warning, profitClass } from '../components/ui';
+import { Badge, Card, ListLink, Warning, profitClass } from '../components/ui';
 import { ACCOUNT_KIND_SHORT } from '../model';
 import { accountDescription } from './text';
 import { useNow, useTodayChange } from './todayData';
@@ -29,20 +29,29 @@ export function HomePage() {
 
   return (
     <div className="stack">
+      {/* 스톤 테마 (v2.18, 시안 PC 홈): 위 줄에 총 평가금 요약 카드 + 국내·미국·환율 작은 카드 */}
+      <div className="home-top">
       <section className="card hero">
-        <span className="hero-label">투자 자산 평가금</span>
+        <span className="hero-label">총 평가금</span>
         <span className="hero-value">{won(summary.valueKrw)}</span>
-        <span className="pill">
-          {signedWon(summary.profitKrw)}
-          {summary.returnRate !== null && ` · ${rate(summary.returnRate)}`}
+        <span className="hero-line">
+          <strong className={profitClass(summary.profitKrw)}>
+            {signedWon(summary.profitKrw)}
+            {summary.returnRate !== null && ` ${rate(summary.returnRate)}`}
+          </strong>
+          <span className="muted small">투자금 {won(summary.investedKrw)}</span>
         </span>
+        <span className="muted small">배당 미포함 {rate(summary.returnRateExDividends)} · 누적 배당 {won(summary.dividendsKrw)}</span>
+        {change !== null && (
+          <Link to="/today" className="hero-today">
+            <span className="muted">오늘</span>
+            <strong className={change.markets.some((m) => m.live) ? profitClass(change.totalKrw) : 'muted'}>
+              {signedWon(change.totalKrw)}
+              {change.rate !== null && ` ${rate(change.rate)}`}
+            </strong>
+          </Link>
+        )}
         {period && <Link to="/period" className="hero-period">{period} ›</Link>}
-        <div className="stats">
-          <Stat label="투자금" value={won(summary.investedKrw)} />
-          <Stat label="수익금 (배당 미포함)" value={signedWon(summary.profitExDividendsKrw)} />
-          <Stat label="배당 미포함 수익률" value={rate(summary.returnRateExDividends)} />
-          <Stat label="누적 배당" value={won(summary.dividendsKrw)} />
-        </div>
         <span className="hero-foot">
           {[
             data.usdKrw !== null &&
@@ -53,6 +62,8 @@ export function HomePage() {
             .join(' · ')}
         </span>
       </section>
+      {change !== null && <MarketTiles change={change} />}
+      </div>
 
       {data.checkAlerts > 0 && (
         <Link to="/check" className="card check-alert">⚠ 데이터 점검 {data.checkAlerts}건 ›</Link>
@@ -65,7 +76,6 @@ export function HomePage() {
         </Card>
       )}
 
-      {change !== null && <TodayCard change={change} nowMs={nowMs} />}
       <AssetChart data={data} />
 
       <Card title="계좌">
