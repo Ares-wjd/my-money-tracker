@@ -67,6 +67,7 @@ import com.mymoneytracker.core.portfolio.AllocationCalculator
 import com.mymoneytracker.core.portfolio.AllocationTarget
 import com.mymoneytracker.core.portfolio.ToleranceRule
 import kotlin.math.abs
+import com.mymoneytracker.app.ui.common.cardTitleStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -301,7 +302,7 @@ private fun AllocationForm(
             }
         }
 
-        Text("목표 비중 (%)", style = MaterialTheme.typography.titleMedium)
+        Text("목표 비중 (%)", style = cardTitleStyle())
         Text(
             "아직 안 산 종목(상장 전 공모주, 장외 채권 등)은 아래 [+ 계좌에 없는 종목 직접 추가]로 넣을 수 있습니다. 비중에서 뺄 종목은 [제외]를 고르세요.",
             style = MaterialTheme.typography.bodySmall,

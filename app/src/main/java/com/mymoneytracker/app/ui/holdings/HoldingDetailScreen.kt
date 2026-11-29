@@ -57,6 +57,7 @@ import com.mymoneytracker.core.portfolio.DisplayConversion
 import com.mymoneytracker.core.portfolio.DisplayCurrency
 import com.mymoneytracker.core.portfolio.HoldingValuation
 import java.time.LocalDate
+import com.mymoneytracker.app.ui.common.cardTitleStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -264,7 +265,7 @@ private fun HoldingDetailContent(
                 }
             }
         }
-        item { Text("기록", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp)) }
+        item { Text("기록", style = cardTitleStyle(), modifier = Modifier.padding(top = 8.dp)) }
         items(records, key = { it.id }) { record ->
             ListRow(
                 title = recordTitle(record, data, holding.accountId),

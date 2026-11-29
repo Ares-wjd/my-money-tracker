@@ -61,6 +61,7 @@ import kotlinx.coroutines.delay
 import java.time.ZonedDateTime
 import kotlin.math.abs
 import com.mymoneytracker.app.ui.theme.LocalDarkTheme
+import com.mymoneytracker.app.ui.common.cardTitleStyle
 
 // 시장별 변동 (v2.10): 홈 카드와 상세 화면. 시장마다 지금(또는 마지막) 일봉 하나, 상태 표시, 쉬는 시장은 회색.
 
@@ -181,7 +182,7 @@ private fun TodayTotal(change: TodayChange) {
 fun TodayChangeCard(change: TodayChange, now: ZonedDateTime, onOpen: () -> Unit) {
     SectionCard(Modifier.clickable(onClick = onOpen)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("시장별 변동", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text("시장별 변동", style = cardTitleStyle(), modifier = Modifier.weight(1f))
             Text(
                 "${MarketClock.dayText(now.toLocalDate())} %02d:%02d ›".format(now.hour, now.minute),
                 style = MaterialTheme.typography.labelMedium,

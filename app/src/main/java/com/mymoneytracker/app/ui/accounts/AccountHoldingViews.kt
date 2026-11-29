@@ -34,6 +34,7 @@ import com.mymoneytracker.core.portfolio.DisplayConversion
 import com.mymoneytracker.core.portfolio.DisplayCurrency
 import com.mymoneytracker.core.portfolio.HoldingSort
 import com.mymoneytracker.core.portfolio.HoldingValuation
+import com.mymoneytracker.app.ui.common.cardTitleStyle
 
 // 계좌 상세의 보유 종목: 제목 줄 · 정렬·원화/외화 줄 · 종목 목록 (매도 완료 접기).
 
@@ -45,7 +46,7 @@ internal fun HoldingsHeader(onAddHolding: () -> Unit) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("보유 종목", style = MaterialTheme.typography.titleMedium)
+        Text("보유 종목", style = cardTitleStyle())
         OutlinedButton(onClick = onAddHolding) { Text("종목 추가") }
     }
 }

@@ -72,6 +72,7 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 import com.mymoneytracker.app.ui.theme.LocalDarkTheme
+import com.mymoneytracker.app.ui.common.cardTitleStyle
 
 /** 배당 화면·홈 카드가 쓰는 계산 결과 (v2.13). */
 data class DividendData(val received: List<DividendItem>, val planned: List<DividendItem>) {
@@ -126,7 +127,7 @@ fun DividendCard(home: DividendHome, onOpen: () -> Unit) {
     val lastYear = DivColors.lastYear()
     SectionCard(Modifier.clickable(onClick = onOpen)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("배당", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text("배당", style = cardTitleStyle(), modifier = Modifier.weight(1f))
             Text("세후 · 원화 ›", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -256,7 +257,7 @@ private fun YearGrid(items: List<DividendItem>, year: Int, today: LocalDate, onY
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { onYear(year - 1) }) { Text("‹", style = MaterialTheme.typography.titleLarge) }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("${year}년", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("${year}년", style = cardTitleStyle(), fontWeight = FontWeight.Bold)
                 Text("받음 ${won(totals.received)} · 예정 ${won(totals.planned)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = { onYear(year + 1) }) { Text("›", style = MaterialTheme.typography.titleLarge) }
@@ -322,7 +323,7 @@ private fun MonthCalendar(items: List<DividendItem>, ym: YearMonth, today: Local
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { onMonth(ym.minusMonths(1)) }) { Text("‹", style = MaterialTheme.typography.titleLarge) }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("${ym.year}년 ${ym.monthValue}월", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("${ym.year}년 ${ym.monthValue}월", style = cardTitleStyle(), fontWeight = FontWeight.Bold)
                 Text(
                     listOfNotNull(
                         totals.received.takeIf { it > 0 }?.let { "받음 ${won(it)}" },

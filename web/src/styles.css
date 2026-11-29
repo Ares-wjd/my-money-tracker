@@ -626,3 +626,15 @@ a.today-tile:hover { text-decoration: none; filter: brightness(0.95); }
 .div-yield-boxes strong { font-size: 18px; }
 .div-yield-boxes .mine { background: var(--accent-soft); }
 .div-cost { color: var(--green); }
+
+/* 스톤 테마 2차 (v2.18): 계좌 탭 카드, 3칸 숫자 */
+.trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.trio > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.trio .stat-value { overflow: hidden; text-overflow: ellipsis; }
+.account-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.account-card { color: var(--ink); gap: 8px; }
+.account-card:hover { border-color: var(--green); }
+.account-card-head { display: flex; align-items: center; gap: 10px; }
+.account-card-name { flex: 1; min-width: 0; font-weight: 600; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.linked-tag { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--green); color: var(--accent-ink); }
+.hero .muted { color: var(--hero-muted); }

@@ -43,6 +43,7 @@ import com.mymoneytracker.app.ui.common.TextInput
 import com.mymoneytracker.core.MoneyFormat
 import com.mymoneytracker.core.model.SavingsAccount
 import java.time.LocalDate
+import com.mymoneytracker.app.ui.common.cardTitleStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -119,7 +120,7 @@ private fun SavingsAccountForm(
     ) {
         TextInput("통장 이름 (예: IT기기금, 지출)", name, { name = it }, maxLength = 40)
 
-        Text("계좌", style = MaterialTheme.typography.titleMedium)
+        Text("계좌", style = cardTitleStyle())
         Text(
             "이 목적통장의 돈이 들어 있는 계좌들입니다 (예: CMA, 채권 계좌). 잔액은 합계로 계산합니다.",
             style = MaterialTheme.typography.bodySmall,
