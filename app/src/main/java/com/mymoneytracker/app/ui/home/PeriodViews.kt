@@ -63,6 +63,7 @@ import com.mymoneytracker.core.portfolio.TodayFilter
 import java.time.LocalDate
 import kotlin.math.abs
 import com.mymoneytracker.app.ui.theme.LocalDarkTheme
+import com.mymoneytracker.app.ui.theme.LocalMoneyColors
 
 /** "올해 ▲8.20% (+234.0만원) · 연평균 ▲11.40%" ([ids] 계좌, null 이면 전체). 그래프 일별 값을 계산 중이거나 기록이 없으면 빈 글. */
 fun periodLine(data: PortfolioData, stored: Map<String, StoredChart>?, ids: Set<String>?): String {
@@ -152,14 +153,28 @@ fun PeriodScreen(viewModel: PortfolioViewModel, onBack: () -> Unit) {
             val sims = BenchmarkIndex.entries.associateWith { Benchmark.simulate(series, it, market, today) }
             fun indexRate(index: BenchmarkIndex, r: PeriodResult?): Double? = r?.let { Benchmark.period(sims[index], index, market, it.from, it.to)?.rate }
             item {
-                SectionCard(title = "기간별 수익") {
+                // 스톤 테마 (v2.18, 시안 기간별 수익): 요약 카드에 올해 수익을 크게
+                SectionCard(highlighted = true) {
                     Text(
-                        "배당 포함 · 그래프 일별 평가금·투자금으로 계산 (넣고 뺀 돈은 수익에서 뺌)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        "${today.year}년 수익" + (ytd?.let { " (${it.from.monthValue}.${it.from.dayOfMonth} ~ ${it.to.monthValue}.${it.to.dayOfMonth})" } ?: ""),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = LocalMoneyColors.current.heroLabel,
                     )
-                    LabeledValue("올해 수익", ytd?.let { MoneyFormat.signedWon(it.profitKrw) } ?: "-", profitColor(ytd?.profitKrw), bold = true)
-                    LabeledValue("올해 수익률", MoneyFormat.rate(ytd?.rate), profitColor(ytd?.rate))
+                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            ytd?.let { MoneyFormat.signedWon(it.profitKrw) } ?: "-",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = profitColor(ytd?.profitKrw),
+                        )
+                        Text(
+                            MoneyFormat.rate(ytd?.rate),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = profitColor(ytd?.rate),
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant)
                     if (long?.annual != null) {
                         LabeledValue("연평균 수익률 (XIRR)", MoneyFormat.rate(long.annual), profitColor(long.annual), bold = true)
                     } else {
@@ -175,6 +190,11 @@ fun PeriodScreen(viewModel: PortfolioViewModel, onBack: () -> Unit) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    Text(
+                        "배당 포함 · 그래프 일별 평가금·투자금으로 계산 (넣고 뺀 돈은 수익에서 뺌)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             item {

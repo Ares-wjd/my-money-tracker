@@ -298,18 +298,45 @@ private fun SessionTimeline(change: TodayChange, now: ZonedDateTime, calendar: M
     }
 }
 
+/** 일봉 모양 (v2.18 시안): 오르면 빨강, 내리면 파랑, 쉬는 시장은 회색. 몸통 길이는 변동률 크기 (최대 3%). */
+@Composable
+private fun CandleGlyph(move: MarketMove) {
+    val value = move.rate ?: move.changeKrw ?: 0.0
+    val color = if (!move.live) MaterialTheme.colorScheme.outline else profitColor(value).takeIf { it != Color.Unspecified } ?: MaterialTheme.colorScheme.outline
+    val body = (abs(move.rate ?: 0.0) / 0.03).coerceIn(0.15, 1.0).toFloat()
+    androidx.compose.foundation.Canvas(Modifier.size(width = 22.dp, height = 48.dp)) {
+        val cx = size.width / 2
+        drawLine(color, androidx.compose.ui.geometry.Offset(cx, 2f), androidx.compose.ui.geometry.Offset(cx, size.height - 2f), strokeWidth = 2.dp.toPx())
+        val h = (size.height - 12.dp.toPx()) * body
+        val top = (size.height - h) / 2
+        drawRoundRect(
+            color,
+            topLeft = androidx.compose.ui.geometry.Offset(3.dp.toPx(), top),
+            size = androidx.compose.ui.geometry.Size(size.width - 6.dp.toPx(), h),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()),
+        )
+    }
+}
+
 /** 시장 카드 (상세): 머리줄 · 설명 · 종목 목록 (변동 금액 순, 쉬는 시장은 회색). */
 @Composable
 private fun MarketSection(move: MarketMove, now: ZonedDateTime, onOpenHolding: (String) -> Unit) {
     val grey = MaterialTheme.colorScheme.onSurfaceVariant
     val color = if (move.live) profitColor(move.changeKrw) else grey
+    // 스톤 테마 (v2.18, 시안 시장별 변동): 일봉 모양 · 이름(명조) · 상태 · 변동 금액(명조)
     SectionCard {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MarketBadge(move)
-            Text(move.group.label, style = MaterialTheme.typography.titleMedium, color = if (move.live) MaterialTheme.colorScheme.onSurface else grey)
-            MarketChip(move)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CandleGlyph(move)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(move.group.label, style = cardTitleStyle(), color = if (move.live) MaterialTheme.colorScheme.onSurface else grey)
+                MarketChip(move)
+            }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                Text(move.changeKrw?.let { MoneyFormat.signedWon(it) } ?: "-", style = MaterialTheme.typography.titleMedium, color = color)
+                Text(
+                    move.changeKrw?.let { MoneyFormat.signedWon(it) } ?: "-",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = color,
+                )
                 move.rate?.let { Text(MoneyFormat.rate(it), style = MaterialTheme.typography.labelMedium, color = color) }
             }
         }

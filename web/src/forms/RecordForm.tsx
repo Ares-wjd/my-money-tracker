@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Choice, DateField, FormActions, Modal, NumberField, TextField, WonField, numberText } from '../components/form';
 import { Row } from '../components/ui';
 import { formatDate, today } from '../core/dates';
@@ -21,12 +21,30 @@ interface Props {
   onClose: () => void;
 }
 
+const TRADE_TYPES: RecordType[] = ['BUY', 'SELL', 'DIVIDEND'];
+const CASH_TYPES: RecordType[] = ['DEPOSIT', 'WITHDRAW', 'TRANSFER'];
+
 export function RecordForm(props: Props) {
+  const data = useAppData();
+  const [chosen, setChosen] = useState<RecordType>(props.type);
   if (props.existing && props.existing.externalId !== null) return <ImportedRecordForm record={props.existing} onClose={props.onClose} />;
-  return <EditableRecordForm {...props} />;
+  // 새 기록은 위의 막대로 종류를 바꿀 수 있다 (v2.18 시안, 폰과 같음): 매매 묶음 · 입출금 묶음. 한투 연결 계좌는 매수·매도를 불러오므로 막대 없음.
+  const linked = data.linked.has(props.accountId);
+  const options = props.existing ? [] : TRADE_TYPES.includes(props.type) ? (linked ? [] : TRADE_TYPES) : CASH_TYPES.includes(props.type) ? CASH_TYPES : [];
+  const type = options.length > 0 ? chosen : props.type;
+  const switcher = options.length > 0 && (
+    <div className="segmented type-switch" role="radiogroup" aria-label="기록 종류">
+      {options.map((t) => (
+        <button key={t} type="button" role="radio" aria-checked={type === t} className={type === t ? 'on' : ''} onClick={() => setChosen(t)}>
+          {RECORD_TYPE_LABEL[t]}
+        </button>
+      ))}
+    </div>
+  );
+  return <EditableRecordForm key={type} {...props} type={type} switcher={switcher || null} />;
 }
 
-function EditableRecordForm({ accountId, type, existing, presetHoldingId, onClose }: Props) {
+function EditableRecordForm({ accountId, type, existing, presetHoldingId, onClose, switcher = null }: Props & { switcher?: ReactNode }) {
   const { uid } = useData();
   const data = useAppData();
   const initial: RecordInput = existing
@@ -80,7 +98,8 @@ function EditableRecordForm({ accountId, type, existing, presetHoldingId, onClos
   const others = data.accounts.filter((a) => a.id !== accountId);
 
   return (
-    <Modal title={RECORD_TYPE_LABEL[recordType] + (existing ? ' 수정' : ' 기록')} onClose={onClose}>
+    <Modal title={switcher ? '기록 추가' : RECORD_TYPE_LABEL[recordType] + (existing ? ' 수정' : ' 기록')} onClose={onClose}>
+      {switcher}
       <p className="muted small">계좌: {data.lookup.account(accountId)?.name ?? ''}</p>
       <DateField label="날짜" value={date} onChange={setDate} />
 

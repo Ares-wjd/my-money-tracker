@@ -19,6 +19,11 @@ export function SettingsPage() {
   return (
     <div className="stack">
       <h1 className="page-title">설정</h1>
+      {/* 화면 (v2.18 시안: 맨 위) */}
+      <Card title="화면">
+        <ThemeSwitch />
+        <p className="muted small">고르기 전에는 PC 설정(밝게/어둡게)을 따릅니다. 고른 값은 이 브라우저에 기억합니다.</p>
+      </Card>
       <Card title="직접 입력 환율">
         <p className="muted small">폰 앱이 저장한 환율(한투 원/달러, 예비로 수출입은행)이 없을 때 계산에 쓰는 원/달러 환율입니다. 비우고 저장하면 지웁니다.</p>
         <Row
@@ -44,10 +49,6 @@ export function SettingsPage() {
         <div className="button-row">
           <button onClick={recomputeCharts} disabled={chartComputing}>{chartComputing ? '계산하는 중…' : '그래프 전체 다시 계산'}</button>
         </div>
-      </Card>
-      <Card title="화면 모드">
-        <p className="muted small">자동은 PC 설정(밝게/어둡게)을 따릅니다. 고른 값은 이 브라우저에 기억합니다.</p>
-        <ThemeSwitch />
       </Card>
       <Card title="폰 앱에서만 하는 것">
         <p className="muted small">한국투자증권 연결·불러오기, API 키 관리, 시세·환율 자동 조회, 앱 업데이트, 탈퇴는 폰 앱에서 합니다 (API 키는 폰에만 저장).</p>

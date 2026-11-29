@@ -24,6 +24,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.mymoneytracker.app.ui.common.SegmentedPills
+import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -54,6 +56,9 @@ import com.mymoneytracker.core.portfolio.HoldingChoices
 import com.mymoneytracker.core.portfolio.PortfolioCalculator
 import java.time.LocalDate
 
+private val TRADE_TYPES = listOf(RecordType.BUY, RecordType.SELL, RecordType.DIVIDEND)
+private val CASH_TYPES = listOf(RecordType.DEPOSIT, RecordType.WITHDRAW, RecordType.TRANSFER)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RecordEditScreen(
@@ -68,12 +73,22 @@ fun RecordEditScreen(
     val data by viewModel.data.collectAsStateWithLifecycle()
     val current = data
     val existing = recordId?.let { current?.record(it) }
-    val effectiveType = existing?.type ?: type
+    val apiStatus by viewModel.apiStatus.collectAsStateWithLifecycle()
+    // 새 기록은 위의 막대로 종류를 바꿀 수 있다 (v2.18 시안): 매매 묶음(매수·매도·배당), 입출금 묶음(입금·출금·이체)
+    var chosenType by rememberSaveable { mutableStateOf(type) }
+    val linked = apiStatus.linkedAccountId == accountId
+    val typeOptions = when {
+        existing != null -> emptyList()
+        type in TRADE_TYPES -> if (linked) emptyList() else TRADE_TYPES
+        type in CASH_TYPES -> CASH_TYPES
+        else -> emptyList()
+    }
+    val effectiveType = existing?.type ?: chosenType
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(effectiveType.label + if (existing == null) " 기록" else " 수정") },
+                title = { Text(if (typeOptions.isNotEmpty()) "기록 추가" else effectiveType.label + if (existing == null) " 기록" else " 수정") },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
                 },
@@ -93,13 +108,19 @@ fun RecordEditScreen(
                 },
             )
         } else {
+          Column(Modifier.padding(padding)) {
+            if (typeOptions.isNotEmpty()) {
+                SegmentedPills(typeOptions, chosenType, { it.label }, { chosenType = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+            }
+            // 종류를 바꾸면 입력칸을 새로 (종목·금액 등)
+            key(effectiveType) {
             RecordForm(
                 data = current,
                 accountId = existing?.accountId ?: accountId,
                 type = effectiveType,
                 initial = existing,
                 presetHoldingId = presetHoldingId,
-                modifier = Modifier.padding(padding),
+                modifier = Modifier,
                 onSave = { record ->
                     viewModel.saveRecord(record)
                     onDone()
@@ -111,6 +132,8 @@ fun RecordEditScreen(
                     }
                 },
             )
+            }
+          }
         }
     }
 }

@@ -165,7 +165,12 @@ export function MarketSection({ move, nowMs }: { move: MarketMove; nowMs: number
   return (
     <section className={move.live ? 'card market-section' : 'card market-section idle'}>
       <div className="market-row head">
-        <span className={`market-badge phase-${move.live ? move.state.phase : 'IDLE'}`}>{move.state.group}</span>
+        {/* 일봉 모양 (v2.18 시안): 오르면 빨강, 내리면 파랑, 쉬는 시장은 회색. 몸통 길이는 변동률 크기 (최대 3%) */}
+        <span
+          className={`candle ${move.live ? profitClass(move.rate ?? move.changeKrw) : 'idle'}`}
+          style={{ ['--body' as string]: String(Math.min(1, Math.max(0.15, Math.abs(move.rate ?? 0) / 0.03))) }}
+          aria-hidden="true"
+        />
         <span className="market-main">
           <span className="market-head">
             <h2 className="market-name">{MARKET_GROUP_LABEL[move.state.group]}</h2>

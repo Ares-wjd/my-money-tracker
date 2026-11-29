@@ -359,10 +359,11 @@ private data class DiffColors(val row: Color, val tag: Color, val tagInk: Color)
 private fun diffColors(over: Boolean): DiffColors {
     val dark = LocalDarkTheme.current
     return when {
-        over && !dark -> DiffColors(Color(0xFFFDECEE), Color(0xFFC62436), Color.White)
-        over -> DiffColors(Color(0xFF3B1F24), Color(0xFFFF8A96), Color(0xFF16201C))
-        !dark -> DiffColors(Color(0xFFEAF1FD), Color(0xFF1F5FD1), Color.White)
-        else -> DiffColors(Color(0xFF1D2B45), Color(0xFF8FB4FF), Color(0xFF16201C))
+        // 스톤 테마 (v2.18) 수익·손실 색과 같은 계열
+        over && !dark -> DiffColors(Color(0xFFFDECEE), Color(0xFFC9252F), Color.White)
+        over -> DiffColors(Color(0xFF3B1F24), Color(0xFFFF7B86), Color(0xFF121417))
+        !dark -> DiffColors(Color(0xFFEAF1FD), Color(0xFF1F55C4), Color.White)
+        else -> DiffColors(Color(0xFF1D2B45), Color(0xFF82A9FF), Color(0xFF121417))
     }
 }
 

@@ -91,17 +91,6 @@ fun SettingsScreen(
                 )
             }
 
-            SectionCard(title = "계정") {
-                Text(user.displayName.orEmpty(), style = MaterialTheme.typography.bodyLarge)
-                Text(user.email.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    "데이터는 이 Google 계정의 클라우드 저장소에 저장됩니다.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedButton(onClick = { confirmSignOut = true }) { Text("로그아웃") }
-            }
-
             KisCard(apiStatus, portfolioViewModel)
             KisLinkCard(apiStatus, data?.accounts.orEmpty(), syncing, portfolioViewModel)
             EximCard(apiStatus, portfolioViewModel)
@@ -161,6 +150,18 @@ fun SettingsScreen(
                 }
                 status?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 TextButton(onClick = { updateViewModel.check(manual = true) }) { Text("업데이트 확인") }
+            }
+
+            // 계정은 맨 아래 (v2.18 시안: 화면 · 한투 · 그 밖 설정 · 앱 정보 · 계정)
+            SectionCard(title = "계정") {
+                Text(user.displayName.orEmpty(), style = MaterialTheme.typography.bodyLarge)
+                Text(user.email.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    "데이터는 이 Google 계정의 클라우드 저장소에 저장됩니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(onClick = { confirmSignOut = true }) { Text("로그아웃") }
             }
 
             DeleteAccountCard(onDelete = { context ->

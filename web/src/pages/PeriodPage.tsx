@@ -89,20 +89,21 @@ export function PeriodPage() {
   return (
     <div className="stack">
       {chips}
-      <Card title="기간별 수익">
-        <p className="muted small">배당 포함 · 그래프 일별 평가금·투자금으로 계산 (넣고 뺀 돈은 수익에서 뺌)</p>
+      {/* 스톤 테마 (v2.18, 시안 기간별 수익): 요약 카드에 올해 수익을 크게 */}
+      <Card className="hero">
+        <span className="hero-label">{new Date().getFullYear()}년 수익</span>
+        <span className="hero-line">
+          <span className={`hero-value ${profitClass(ytd?.profitKrw)}`}>{ytd ? signedWon(ytd.profitKrw) : '-'}</span>
+          <strong className={profitClass(ytd?.rate)}>{rate(ytd?.rate)}</strong>
+        </span>
         <div className="stats">
-          <div className="stat">
-            <span className="stat-label">올해 수익</span>
-            <span className={`stat-value ${profitClass(ytd?.profitKrw)}`}>{ytd ? signedWon(ytd.profitKrw) : '-'}</span>
-            <span className={`small ${profitClass(ytd?.rate)}`}>{rate(ytd?.rate)}</span>
-          </div>
           <div className="stat">
             <span className="stat-label">{long?.annual !== null && long ? '연평균 수익률' : `기간 수익률${long ? ` (${lengthText(long.days)})` : ''}`}</span>
             <span className={`stat-value ${profitClass(long?.annual ?? long?.period)}`}>{rate(long?.annual ?? long?.period)}</span>
             <span className="muted small">{long?.annual !== null && long ? '넣고 뺀 날짜까지 반영 (XIRR)' : '1년이 안 되어 연으로 바꾸지 않음'}</span>
           </div>
         </div>
+        <p className="muted small">배당 포함 · 그래프 일별 평가금·투자금으로 계산 (넣고 뺀 돈은 수익에서 뺌)</p>
       </Card>
 
       <Card title="올해 수익률 비교">
