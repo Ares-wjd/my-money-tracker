@@ -1,7 +1,7 @@
 // core GoalCalculatorTest 와 같은 케이스.
 import { describe, expect, it } from 'vitest';
 import { savingsBalance } from '../model';
-import { monthlyPayment, monthlyRate, monthsUntil, nextDueDate, recordSpending, summarizeSavings } from './goals';
+import { monthlyPayment, monthlyRate, monthsUntil, nextDueDate, recordSpending, subscriptionEnded, subscriptionNextDate, subscriptionStatus, summarizeSavings } from './goals';
 import type { SavingsGoalGroup } from '../model';
 import { goal, savingsAccount } from './testData';
 
@@ -129,5 +129,52 @@ describe('목표 계산 (GoalCalculatorTest)', () => {
     expect(summary.goals.map((g) => g.goal.id)).toEqual(['n']);
     expect(summary.goals[0].allocated).toBe(300);
     expect(summary.completed.map((g) => g.id)).toEqual(['d']);
+  });
+});
+
+// 구독 (v2.19, core GoalCalculatorTest 와 같은 케이스)
+describe('구독 목표', () => {
+  it('그달 그달 내고 잔액 배분에서 빠진다', () => {
+    const account = savingsAccount({ id: 'a', name: 'IT', subAccounts: [{ name: 'CMA', number: '', balance: 1_000_000 }] });
+    const goals = [
+      goal({ id: 'one', accountId: 'a', name: '노트북', amount: 3_000_000, dueDate: '2027-04-08' }),
+      goal({ id: 'sub', accountId: 'a', name: '노트북 구독', type: 'SUBSCRIPTION', amount: 120_000, dueDate: '2026-08-15', intervalMonths: 48 }),
+      goal({ id: 'future', accountId: 'a', name: '태블릿 구독', type: 'SUBSCRIPTION', amount: 50_000, dueDate: '2027-01-10', intervalMonths: 12 }),
+      goal({ id: 'endless', accountId: 'a', name: 'OTT', type: 'SUBSCRIPTION', amount: 17_000, dueDate: '2025-05-03', intervalMonths: 0 }),
+      goal({ id: 'done', accountId: 'a', name: '끝난 구독', type: 'SUBSCRIPTION', amount: 10_000, dueDate: '2025-01-20', intervalMonths: 12 }),
+    ];
+    const summary = summarizeSavings(account, goals, today);
+    const one = summary.goals.find((g) => g.goal.id === 'one')!;
+    expect(one.allocated).toBeCloseTo(1_000_000, 6);
+    expect(one.monthlyPayment).toBeCloseTo(2_000_000 / 6, 6);
+    expect(summary.goals.map((g) => g.goal.id)).toEqual(['sub', 'endless', 'future', 'one']);
+    const sub = summary.goals.find((g) => g.goal.id === 'sub')!;
+    expect(sub.nextDueDate).toBe('2026-10-15');
+    expect(sub.monthlyPayment).toBe(120_000);
+    expect(sub.allocated).toBe(0);
+    expect(sub.subscription).toEqual({ active: true, paid: 2, paymentsLeft: 46, lastDate: '2030-07-15', remainingTotal: 5_520_000 });
+    const future = summary.goals.find((g) => g.goal.id === 'future')!;
+    expect(future.monthlyPayment).toBe(0);
+    expect(future.subscription?.active).toBe(false);
+    expect(future.subscription?.paymentsLeft).toBe(12);
+    const endless = summary.goals.find((g) => g.goal.id === 'endless')!;
+    expect(endless.subscription?.paymentsLeft).toBeNull();
+    expect(endless.subscription?.lastDate).toBeNull();
+    expect(endless.subscription?.paid).toBe(18);
+    expect(endless.nextDueDate).toBe('2026-11-03');
+    expect(summary.totalMonthlyPayment).toBeCloseTo(2_000_000 / 6 + 120_000 + 17_000, 6);
+    expect(summary.totalGoalAmount).toBe(3_000_000);
+    expect(summary.completed.map((g) => g.id)).toEqual(['done']);
+  });
+
+  it('오늘 결제일은 아직 남은 결제', () => {
+    const g = goal({ id: 's', accountId: 'a', name: '구독', type: 'SUBSCRIPTION', amount: 1_000, dueDate: today, intervalMonths: 3 });
+    const s = subscriptionStatus(g, today);
+    expect(s.paid).toBe(0);
+    expect(s.paymentsLeft).toBe(3);
+    expect(subscriptionNextDate(g, today)).toBe(today);
+    expect(s.lastDate).toBe('2026-12-08');
+    expect(subscriptionEnded(g, '2026-12-31')).toBe(false);
+    expect(subscriptionEnded(g, '2027-01-01')).toBe(true);
   });
 });

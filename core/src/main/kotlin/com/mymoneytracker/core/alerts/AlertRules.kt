@@ -197,7 +197,8 @@ object AlertRules {
         for (s in summaries) {
             for (unit in s.units) {
                 when (unit) {
-                    is GoalUnit.Single -> unit.progress.let { p ->
+                    // 구독은 매달 나가는 돈이라 마감 임박 알림에서 뺀다 (v2.19)
+                    is GoalUnit.Single -> unit.progress.takeIf { it.goal.type != GoalType.SUBSCRIPTION }?.let { p ->
                         add(p.goal.id, p.goal.name, s.account.name, p.nextDueDate, p.goal.amount, p.allocated, p.goal.type == GoalType.RECURRING)
                     }
                     is GoalUnit.Group -> {

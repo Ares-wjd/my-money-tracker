@@ -13,6 +13,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -102,7 +105,12 @@ private fun GoalForm(
     var day by rememberSaveable {
         mutableLongStateOf((initial?.let { GoalCalculator.nextDueDate(it, LocalDate.now()) } ?: LocalDate.now().plusYears(1)).toEpochDay())
     }
-    var intervalText by rememberSaveable { mutableStateOf((initial?.intervalMonths ?: 12).toString()) }
+    var intervalText by rememberSaveable {
+        mutableStateOf((initial?.intervalMonths?.takeIf { it > 0 } ?: if (initial?.type == GoalType.SUBSCRIPTION) 12 else initial?.intervalMonths ?: 12).toString())
+    }
+    // 구독 (v2.19): 끝 없음이면 기간 0
+    var endless by rememberSaveable { mutableStateOf(initial?.type == GoalType.SUBSCRIPTION && initial.intervalMonths == 0) }
+    val subscription = type == GoalType.SUBSCRIPTION
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
 
     val amount = MoneyFormat.parseDecimal(amountText)
@@ -110,8 +118,9 @@ private fun GoalForm(
     // 저장 버튼이 꺼져 있으면 무엇을 입력해야 하는지 보여준다
     val problem = when {
         name.isBlank() -> "목표 이름을 입력하세요."
-        amount == null || amount <= 0 -> "목표 금액을 입력하세요."
+        amount == null || amount <= 0 -> if (subscription) "월 금액을 입력하세요." else "목표 금액을 입력하세요."
         type == GoalType.RECURRING && (interval == null || interval !in 1..600) -> "반복 주기(1~600개월)를 입력하세요."
+        subscription && !endless && (interval == null || interval !in 1..600) -> "구독 기간(1~600개월)을 입력하세요."
         else -> null
     }
     val valid = problem == null
@@ -122,12 +131,45 @@ private fun GoalForm(
     ) {
         TextInput("목표 이름 (예: 노트북, 휴대폰)", name, { name = it }, maxLength = 40)
         ChipSelector("종류", GoalType.entries, type, { it.label }, { type = it })
-        MoneyField("목표 금액 (원)", amountText, { amountText = it }, quick = true)
+        MoneyField(if (subscription) "월 금액 (원)" else "목표 금액 (원)", amountText, { amountText = it }, quick = true)
         DateField(
-            if (type == GoalType.ONE_TIME) "목표일" else "다음 지출일",
+            when (type) {
+                GoalType.ONE_TIME -> "목표일"
+                GoalType.RECURRING -> "다음 지출일"
+                GoalType.SUBSCRIPTION -> "첫 결제일"
+            },
             LocalDate.ofEpochDay(day),
             { day = it.toEpochDay() },
         )
+        if (subscription) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = endless, onCheckedChange = { endless = it })
+                Text("끝 없음 (해지할 때까지 계속)", style = MaterialTheme.typography.bodyMedium)
+            }
+            if (!endless) {
+                NumberField(
+                    "구독 기간 (개월, 예: 48 = 4년)",
+                    intervalText,
+                    { intervalText = it },
+                    allowDecimal = false,
+                    preview = { v -> if (v >= 12 && v % 12 == 0.0) "${(v / 12).toInt()}년" else "${v.toInt()}개월" },
+                )
+            }
+            val first = LocalDate.ofEpochDay(day)
+            Text(
+                buildString {
+                    append("매달 ${first.dayOfMonth}일 결제")
+                    if (!endless && interval != null && interval in 1..600) {
+                        val last = first.plusMonths(interval - 1L)
+                        append(" · 마지막 ${last.year}.${last.monthValue}")
+                        amount?.let { append(" · 총 ${MoneyFormat.won(it * interval)}") }
+                    }
+                    append("\n구독 중인 달에는 \"이번 달 넣을 금액\"에 월 금액을 그대로 더합니다. 미리 모으지 않아 통장 잔액 배분에서는 빠집니다.")
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (type == GoalType.RECURRING) {
             NumberField(
                 "반복 주기 (개월, 예: 24 = 2년마다)",
@@ -163,7 +205,7 @@ private fun GoalForm(
                                 date
                             }
                         },
-                        intervalMonths = interval ?: 12,
+                        intervalMonths = if (subscription && endless) 0 else interval ?: 12,
                         createdAt = initial?.createdAt ?: 0L,
                         // 그룹·구매 완료는 1회성만, 소비 기록은 반복만
                         groupId = if (type == GoalType.ONE_TIME) initial?.groupId else null,

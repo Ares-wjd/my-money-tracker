@@ -73,6 +73,7 @@ import com.mymoneytracker.app.ui.common.SectionCard
 import com.mymoneytracker.app.ui.common.WarningText
 import com.mymoneytracker.app.ui.common.formatDate
 import com.mymoneytracker.core.MoneyFormat
+import com.mymoneytracker.core.goals.GoalCalculator
 import com.mymoneytracker.core.goals.GoalProgress
 import com.mymoneytracker.core.goals.SavingsSummary
 import com.mymoneytracker.core.model.GoalType
@@ -313,12 +314,20 @@ private fun SavingsDetailContent(
                             Column(Modifier.weight(1f)) {
                                 Text(goal.name, style = MaterialTheme.typography.bodyLarge)
                                 Text(
-                                    "${MoneyFormat.shortWon(goal.amount)} · ${goal.completedDate?.let(::formatDate).orEmpty()} 완료",
+                                    if (goal.type == GoalType.SUBSCRIPTION) {
+                                        // 구독 (v2.19): 기간이 끝나 저절로 완료 (되돌리기 없음, 기간을 늘리려면 목표를 고친다)
+                                        "구독 · 월 ${MoneyFormat.shortWon(goal.amount)} · " +
+                                            (GoalCalculator.subscriptionLastDate(goal)?.let { "${it.year}.${it.monthValue}" }.orEmpty()) + " 기간 끝남"
+                                    } else {
+                                        "${MoneyFormat.shortWon(goal.amount)} · ${goal.completedDate?.let(::formatDate).orEmpty()} 완료"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            TextButton(onClick = { onUndoComplete(goal) }) { Text("되돌리기") }
+                            if (goal.type != GoalType.SUBSCRIPTION) {
+                                TextButton(onClick = { onUndoComplete(goal) }) { Text("되돌리기") }
+                            }
                         }
                     }
                 }
@@ -327,13 +336,19 @@ private fun SavingsDetailContent(
     }
 }
 
-private fun schedule(goal: SavingsGoal, due: LocalDate): String =
-    if (goal.type == GoalType.RECURRING) {
+private fun schedule(goal: SavingsGoal, due: LocalDate): String = when (goal.type) {
+    GoalType.RECURRING -> {
         val every = if (goal.intervalMonths % 12 == 0) "${goal.intervalMonths / 12}년마다" else "${goal.intervalMonths}개월마다"
         "$every · 다음 ${formatDate(due)}"
-    } else {
-        "1회성 · ${formatDate(due)}"
     }
+    GoalType.ONE_TIME -> "1회성 · ${formatDate(due)}"
+    // 구독 (v2.19): "구독 · 월 12만원 · 2030.11까지" (시작 전이면 "2027.1부터")
+    GoalType.SUBSCRIPTION -> {
+        val last = GoalCalculator.subscriptionLastDate(goal)
+        val start = if (goal.dueDate.isAfter(LocalDate.now())) " · ${goal.dueDate.year}.${goal.dueDate.monthValue}부터" else ""
+        "구독 · 월 ${MoneyFormat.shortWon(goal.amount)}$start · " + (last?.let { "${it.year}.${it.monthValue}까지" } ?: "끝 없음")
+    }
+}
 
 /** 진행 막대 옆에 % (한 줄). */
 @Composable
@@ -357,10 +372,10 @@ private fun GoalCard(progress: GoalProgress, onClick: () -> Unit, onSpend: () ->
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                if (goal.type == GoalType.RECURRING) {
-                    OutlinedButton(onClick = onSpend) { Text("소비 기록") }
-                } else {
-                    OutlinedButton(onClick = onComplete) { Text("구매 완료") }
+                when (goal.type) {
+                    GoalType.RECURRING -> OutlinedButton(onClick = onSpend) { Text("소비 기록") }
+                    GoalType.ONE_TIME -> OutlinedButton(onClick = onComplete) { Text("구매 완료") }
+                    GoalType.SUBSCRIPTION -> Unit // 구독은 매달 나가므로 기록 버튼이 없다 (v2.19)
                 }
             }
         }
@@ -373,6 +388,14 @@ private fun GoalBody(progress: GoalProgress) {
     val goal = progress.goal
     Text(goal.name, style = MaterialTheme.typography.titleMedium)
     Text(schedule(goal, progress.nextDueDate), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    progress.subscription?.let { s ->
+        // 구독 (v2.19): 기간 막대 (지난 횟수 / 전체), 남은 결제, 다음 결제, 이번 달 넣을 금액
+        if (goal.intervalMonths > 0) ProgressRow(s.paid.toDouble() / goal.intervalMonths)
+        LabeledValue("남은 결제", s.paymentsLeft?.let { "${it}회 (총 ${MoneyFormat.shortWon(s.remainingTotal ?: 0.0)})" } ?: "끝 없음")
+        LabeledValue("다음 결제", formatDate(progress.nextDueDate))
+        LabeledValue("이번 달 넣을 금액", if (s.active) MoneyFormat.won(progress.monthlyPayment) else "시작 전 · 0원", bold = true)
+        return
+    }
     ProgressRow(progress.achievedRate)
     LabeledValue("모은 금액", "${MoneyFormat.shortWon(progress.allocated).removeSuffix("원")} / ${MoneyFormat.shortWon(goal.amount)}")
     LabeledValue("남은 기간", if (progress.monthsLeft == 0) "예정일 지남" else "${progress.monthsLeft}개월")

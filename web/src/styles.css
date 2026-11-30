@@ -659,3 +659,6 @@ a.today-tile:hover { text-decoration: none; filter: brightness(0.95); }
 .candle.up { color: var(--up); } .candle.down { color: var(--down); } .candle.idle { color: var(--muted); }
 .type-switch { align-self: stretch; display: flex; margin-bottom: 4px; }
 .type-switch button { flex: 1; }
+/* 구독 목표 (v2.19) */
+.check-row { display: flex; align-items: center; gap: 8px; min-height: 40px; font-size: 14px; }
+.check-row input { width: 18px; height: 18px; accent-color: var(--green); }

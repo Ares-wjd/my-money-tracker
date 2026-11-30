@@ -6,6 +6,7 @@ import com.mymoneytracker.core.model.SavingsGoal
 import com.mymoneytracker.core.model.SavingsGoalGroup
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import kotlin.math.max
@@ -20,13 +21,27 @@ data class GoalProgress(
     val allocated: Double,
     /** 남은 납입 개월 수 (목표일이 지났으면 0). */
     val monthsLeft: Int,
-    /** 매달 넣어야 할 금액 (이자 반영, 0 이상). */
+    /** 매달 넣어야 할 금액 (이자 반영, 0 이상). 구독은 구독 중인 달이면 월 금액. */
     val monthlyPayment: Double,
+    /** 구독 목표의 상태 (v2.19). 구독이 아니면 null. */
+    val subscription: SubscriptionStatus? = null,
 ) {
     val achievedRate: Double get() = if (goal.amount > 0) min(1.0, allocated / goal.amount) else 1.0
     val remaining: Double get() = max(0.0, goal.amount - allocated)
     val overdue: Boolean get() = monthsLeft == 0 && remaining > 0
 }
+
+/**
+ * 구독 목표 상태 (v2.19, docs/FEATURES.md 2-1-3). [active] 이번 달이 구독 중인 달, [paymentsLeft] 오늘(당일 포함) 이후 남은 결제 횟수
+ * (끝 없음은 null), [paid] 지난 결제 횟수, [lastDate] 마지막 결제일 (끝 없음은 null), [remainingTotal] 남은 총액 (끝 없음은 null).
+ */
+data class SubscriptionStatus(
+    val active: Boolean,
+    val paymentsLeft: Int?,
+    val paid: Int,
+    val lastDate: LocalDate?,
+    val remainingTotal: Double?,
+)
 
 /** 하나로 계산하는 그룹 전체의 진행 상황. 금액·배분·납입액은 안의 목표 합계. */
 data class GroupProgress(
@@ -66,13 +81,46 @@ data class SavingsSummary(
     val completed: List<SavingsGoal> = emptyList(),
 ) {
     val totalMonthlyPayment: Double get() = goals.sumOf { it.monthlyPayment }
-    val totalGoalAmount: Double get() = goals.sumOf { it.goal.amount }
+    /** 목표 금액 합계 (구독은 월 금액이라 넣지 않는다). */
+    val totalGoalAmount: Double get() = goals.filter { it.goal.type != GoalType.SUBSCRIPTION }.sumOf { it.goal.amount }
 
     /** 모든 목표에 배분하고 남은 잔액. */
     val unallocated: Double get() = max(0.0, account.balance - goals.sumOf { it.allocated })
 }
 
 object GoalCalculator {
+
+    // ---------------------------------------------------------------- 구독 (v2.19)
+
+    /** 구독의 마지막 결제일 (끝 없음은 null). */
+    fun subscriptionLastDate(goal: SavingsGoal): LocalDate? =
+        if (goal.intervalMonths > 0) goal.dueDate.plusMonths(goal.intervalMonths - 1L) else null
+
+    /** 구독 기간이 끝났는지 (마지막 결제일의 달이 지났는지). */
+    fun subscriptionEnded(goal: SavingsGoal, today: LocalDate): Boolean {
+        val last = subscriptionLastDate(goal) ?: return false
+        return YearMonth.from(today).isAfter(YearMonth.from(last))
+    }
+
+    /** 결제일: 첫 결제일 + k개월 (달 끝은 그 달 마지막 날). */
+    private fun paymentDate(goal: SavingsGoal, k: Long): LocalDate = goal.dueDate.plusMonths(k)
+
+    fun subscriptionStatus(goal: SavingsGoal, today: LocalDate): SubscriptionStatus {
+        val month = YearMonth.from(today)
+        val ended = subscriptionEnded(goal, today)
+        val active = !month.isBefore(YearMonth.from(goal.dueDate)) && !ended
+        // 오늘 전에 지난 결제 횟수
+        var paid = 0
+        while ((goal.intervalMonths <= 0 || paid < goal.intervalMonths) && paymentDate(goal, paid.toLong()).isBefore(today)) paid++
+        val left = if (goal.intervalMonths > 0) goal.intervalMonths - paid else null
+        return SubscriptionStatus(active, left, paid, subscriptionLastDate(goal), left?.let { it * goal.amount })
+    }
+
+    /** 구독의 다음 결제일 (오늘 당일 포함). 끝났으면 마지막 결제일. */
+    fun subscriptionNextDate(goal: SavingsGoal, today: LocalDate): LocalDate {
+        val s = subscriptionStatus(goal, today)
+        return if (s.paymentsLeft == 0) s.lastDate ?: goal.dueDate else paymentDate(goal, s.paid.toLong())
+    }
 
     /**
      * 반복 목표의 다음 지출일.
@@ -81,7 +129,7 @@ object GoalCalculator {
      * - 단, 예전 버전에서 "지난 지출일"을 넣어 만든 목표는 목표를 만든 날 이후의 첫 날짜로 본다.
      */
     fun nextDueDate(goal: SavingsGoal, @Suppress("UNUSED_PARAMETER") today: LocalDate): LocalDate {
-        if (goal.type == GoalType.ONE_TIME || goal.intervalMonths <= 0) return goal.dueDate
+        if (goal.type != GoalType.RECURRING || goal.intervalMonths <= 0) return goal.dueDate
         if (goal.lastSpentDate != null || goal.createdAt <= 0L) return goal.dueDate
         return advancePast(goal.dueDate, goal.intervalMonths, createdDate(goal.createdAt))
     }
@@ -156,7 +204,10 @@ object GoalCalculator {
         groups: List<SavingsGoalGroup> = emptyList(),
     ): SavingsSummary {
         val rate = monthlyRate(account.annualRate)
-        val active = goals.filter { !it.completed }
+        // 구독 (v2.19): 잔액 배분에서 빼고, 구독 중인 달이면 월 금액. 기간이 끝나면 완료한 목표로.
+        val subscriptions = goals.filter { it.type == GoalType.SUBSCRIPTION }
+        val ended = subscriptions.filter { subscriptionEnded(it, today) }
+        val active = goals.filter { !it.completed && it.type != GoalType.SUBSCRIPTION }
         val groupById = groups.associateBy { it.id }
         // 그룹은 1회성 목표만 묶는다 (반복 목표에 그룹이 붙어 있으면 무시)
         fun groupOf(goal: SavingsGoal): SavingsGoalGroup? =
@@ -202,6 +253,19 @@ object GoalCalculator {
             }
         }
 
+        subscriptions.filter { it !in ended }.forEach { goal ->
+            val status = subscriptionStatus(goal, today)
+            ordered += GoalProgress(
+                goal = goal,
+                nextDueDate = subscriptionNextDate(goal, today),
+                allocated = 0.0,
+                monthsLeft = status.paymentsLeft ?: 0,
+                monthlyPayment = if (status.active) max(0.0, goal.amount) else 0.0,
+                subscription = status,
+            )
+        }
+        ordered.sortBy { it.nextDueDate } // 같은 날짜는 원래 순서 유지 (구독은 뒤)
+
         // 화면 칸: 목표 하나 또는 그룹 하나 (개별 계산 그룹도 한 칸으로 모아 보여준다)
         val units = mutableListOf<GoalUnit>()
         val placedGroups = mutableSetOf<String>()
@@ -221,7 +285,7 @@ object GoalCalculator {
             account = account,
             goals = ordered,
             units = units,
-            completed = goals.filter { it.completed }.sortedByDescending { it.completedDate },
+            completed = (goals.filter { it.completed } + ended).sortedByDescending { it.completedDate ?: subscriptionLastDate(it) },
         )
     }
 

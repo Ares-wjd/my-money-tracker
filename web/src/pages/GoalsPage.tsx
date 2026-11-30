@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { formatDate, formatShortDate, today } from '../core/dates';
 import { decimal, shortWon, won } from '../core/format';
-import type { GoalProgress, GoalUnit } from '../core/goals';
+import { subscriptionLastDate, type GoalProgress, type GoalUnit } from '../core/goals';
 import { useAppData, useData } from '../data/DataContext';
 import { completeGoals, saveGoalGroup } from '../data/writes';
 import { Modal } from '../components/form';
@@ -19,11 +19,19 @@ type Dialog =
 
 function goalSchedule(g: GoalProgress): string {
   const interval = g.goal.intervalMonths;
+  // 구독 (v2.19): "구독 · 월 12만원 · 2030.11까지" (시작 전이면 "2027.1부터")
+  if (g.subscription) {
+    const last = g.subscription.lastDate;
+    const start = g.goal.dueDate > today() ? ` · ${ym(g.goal.dueDate)}부터` : '';
+    return `구독 · 월 ${shortWon(g.goal.amount)}${start} · ${last ? `${ym(last)}까지` : '끝 없음'}`;
+  }
   const every = g.goal.type === 'ONE_TIME'
     ? '1회성'
     : interval % 12 === 0 ? `${interval / 12}년마다` : `${interval}개월마다`;
   return `${every} · ${formatDate(g.nextDueDate)}`;
 }
+
+const ym = (d: string) => `${Number(d.slice(0, 4))}.${Number(d.slice(5, 7))}`;
 
 function status(remaining: number, overdue: boolean, monthsLeft: number, recurring: boolean): string {
   if (remaining <= 0) return '달성';
@@ -64,20 +72,31 @@ export function GoalsPage() {
           </span>
           <span className="strong small">월 {won(g.monthlyPayment)}</span>
         </span>
-        <Bar rate={g.achievedRate} />
-        <span className="goal-foot">
-          <span className={g.overdue ? 'small danger-text' : 'muted small'}>
-            {shortWon(g.allocated).replace(/원$/, '')} / {shortWon(g.goal.amount)} · {status(g.remaining, g.overdue, g.monthsLeft, g.goal.type === 'RECURRING')}
-          </span>
-          {g.goal.lastSpentDate && <span className="muted small">지난 소비 {formatDate(g.goal.lastSpentDate)}</span>}
-        </span>
+        {g.subscription ? (
+          <>
+            {g.goal.intervalMonths > 0 && <Bar rate={g.subscription.paid / g.goal.intervalMonths} />}
+            <span className="goal-foot">
+              <span className="muted small">
+                {g.subscription.paymentsLeft === null ? '끝 없음' : `남은 ${g.subscription.paymentsLeft}회 (총 ${shortWon(g.subscription.remainingTotal ?? 0)})`} · 다음 결제 {formatDate(g.nextDueDate)}
+                {!g.subscription.active && ' · 시작 전'}
+              </span>
+            </span>
+          </>
+        ) : (
+          <>
+            <Bar rate={g.achievedRate} />
+            <span className="goal-foot">
+              <span className={g.overdue ? 'small danger-text' : 'muted small'}>
+                {shortWon(g.allocated).replace(/원$/, '')} / {shortWon(g.goal.amount)} · {status(g.remaining, g.overdue, g.monthsLeft, g.goal.type === 'RECURRING')}
+              </span>
+              {g.goal.lastSpentDate && <span className="muted small">지난 소비 {formatDate(g.goal.lastSpentDate)}</span>}
+            </span>
+          </>
+        )}
       </button>
       <div className="goal-actions">
-        {g.goal.type === 'RECURRING' ? (
-          <button className="small-button" onClick={() => setDialog({ kind: 'spend', goal: g.goal })}>소비 기록</button>
-        ) : (
-          <button className="small-button" onClick={() => complete(account, [g.goal])}>구매 완료</button>
-        )}
+        {g.goal.type === 'RECURRING' && <button className="small-button" onClick={() => setDialog({ kind: 'spend', goal: g.goal })}>소비 기록</button>}
+        {g.goal.type === 'ONE_TIME' && <button className="small-button" onClick={() => complete(account, [g.goal])}>구매 완료</button>}
       </div>
     </div>
   );
@@ -210,9 +229,14 @@ export function GoalsPage() {
                         s.completed.map((g) => (
                           <div key={g.id} className="completed-row">
                             <span>
-                              {g.name} <span className="muted small">· {shortWon(g.amount)} · {g.completedDate ? formatDate(g.completedDate) : ''} 완료</span>
+                              {g.type === 'SUBSCRIPTION' ? (
+                                // 구독 (v2.19): 기간이 끝나 저절로 완료 (되돌리기 없음)
+                                <>{g.name} <span className="muted small">· 구독 · 월 {shortWon(g.amount)} · {ym(subscriptionLastDate(g) ?? g.dueDate)} 기간 끝남</span></>
+                              ) : (
+                                <>{g.name} <span className="muted small">· {shortWon(g.amount)} · {g.completedDate ? formatDate(g.completedDate) : ''} 완료</span></>
+                              )}
                             </span>
-                            <button className="small-button" onClick={() => completeGoals(uid, [g], null)}>되돌리기</button>
+                            {g.type !== 'SUBSCRIPTION' && <button className="small-button" onClick={() => completeGoals(uid, [g], null)}>되돌리기</button>}
                           </div>
                         ))}
                     </>

@@ -98,18 +98,22 @@ export function GoalForm({ accountId, existing, onClose }: { accountId: string; 
   const [amountText, setAmountText] = useState(existing ? String(Math.round(existing.amount)) : '');
   // 반복 목표는 지금 계산된 다음 지출일을 보여준다
   const [dueDate, setDueDate] = useState(existing ? nextDueDate(existing) : plusMonths(today(), 12));
-  const [intervalText, setIntervalText] = useState(String(existing?.intervalMonths ?? 12));
+  const [intervalText, setIntervalText] = useState(String(existing?.intervalMonths || 12));
+  // 구독 (v2.19): 끝 없음이면 기간 0
+  const [endless, setEndless] = useState(existing?.type === 'SUBSCRIPTION' && existing.intervalMonths === 0);
+  const subscription = type === 'SUBSCRIPTION';
 
   const amount = parseDecimal(amountText);
   const interval = /^\d+$/.test(intervalText) ? Number(intervalText) : null;
   const problem =
     name.trim() === '' ? '목표 이름을 입력하세요.'
-      : amount === null || amount <= 0 ? '목표 금액을 입력하세요.'
+      : amount === null || amount <= 0 ? (subscription ? '월 금액을 입력하세요.' : '목표 금액을 입력하세요.')
         : type === 'RECURRING' && (interval === null || interval < 1 || interval > 600) ? '반복 주기(1~600개월)를 입력하세요.'
-          : null;
+          : subscription && !endless && (interval === null || interval < 1 || interval > 600) ? '구독 기간(1~600개월)을 입력하세요.'
+            : null;
 
   const save = () => {
-    const months = interval ?? 12;
+    const months = subscription && endless ? 0 : interval ?? 12;
     // 반복 목표에 지난 날짜를 넣으면 주기만큼 더한 날짜로 저장한다
     const due = type === 'RECURRING' && dueDate < today() ? advancePast(dueDate, months, today()) : dueDate;
     return saveSavingsGoal(uid, {
@@ -127,8 +131,25 @@ export function GoalForm({ accountId, existing, onClose }: { accountId: string; 
     <Modal title={existing ? '목표 편집' : '목표 추가'} onClose={onClose}>
       <TextField label="목표 이름" placeholder="예: 노트북, 휴대폰" value={name} onChange={setName} maxLength={40} />
       <Choice label="종류" options={GOAL_TYPES} value={type} text={(t) => GOAL_TYPE_LABEL[t]} onChange={setType} />
-      <WonField label="목표 금액 (원)" value={amountText} onChange={setAmountText} preview={manwon} quick />
-      <DateField label={type === 'ONE_TIME' ? '목표일' : '다음 지출일'} value={dueDate} onChange={setDueDate} />
+      <WonField label={subscription ? '월 금액 (원)' : '목표 금액 (원)'} value={amountText} onChange={setAmountText} preview={manwon} quick />
+      <DateField label={type === 'ONE_TIME' ? '목표일' : type === 'RECURRING' ? '다음 지출일' : '첫 결제일'} value={dueDate} onChange={setDueDate} />
+      {subscription && (
+        <>
+          <label className="check-row">
+            <input type="checkbox" checked={endless} onChange={(e) => setEndless(e.target.checked)} /> 끝 없음 (해지할 때까지 계속)
+          </label>
+          {!endless && (
+            <NumberField label="구독 기간 (개월, 예: 48 = 4년)" value={intervalText} onChange={(v) => setIntervalText(v.replace(/[^0-9]/g, '').slice(0, 3))} allowDecimal={false} />
+          )}
+          <p className="muted small">
+            매달 {Number(dueDate.slice(8, 10))}일 결제
+            {!endless && interval !== null && interval >= 1 && interval <= 600 && (
+              <> · 마지막 {plusMonths(dueDate, interval - 1).slice(0, 7).replace('-', '.')}{amount !== null && ` · 총 ${manwon(amount * interval)}`}</>
+            )}
+            <br />구독 중인 달에는 "이번 달 넣을 금액"에 월 금액을 그대로 더합니다. 미리 모으지 않아 통장 잔액 배분에서는 빠집니다.
+          </p>
+        </>
+      )}
       {type === 'RECURRING' && (
         <>
           <NumberField label="반복 주기 (개월, 예: 24 = 2년마다)" value={intervalText} onChange={(v) => setIntervalText(v.replace(/[^0-9]/g, '').slice(0, 3))} allowDecimal={false} />

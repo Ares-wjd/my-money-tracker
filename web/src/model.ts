@@ -14,7 +14,7 @@ export type RecordType =
   | 'DIVIDEND'
   | 'CASH_ADJUST'
   | 'CASH_BALANCE';
-export type GoalType = 'ONE_TIME' | 'RECURRING';
+export type GoalType = 'ONE_TIME' | 'RECURRING' | 'SUBSCRIPTION';
 
 export const CURRENCIES: readonly Currency[] = ['KRW', 'USD'];
 export const MARKETS: readonly Market[] = ['KR', 'NASDAQ', 'NYSE', 'AMEX', 'US_OTHER'];
@@ -31,7 +31,7 @@ export const RECORD_TYPES: readonly RecordType[] = [
   'CASH_ADJUST',
   'CASH_BALANCE',
 ];
-export const GOAL_TYPES: readonly GoalType[] = ['ONE_TIME', 'RECURRING'];
+export const GOAL_TYPES: readonly GoalType[] = ['ONE_TIME', 'RECURRING', 'SUBSCRIPTION'];
 
 export const marketCurrency = (market: Market): Currency => (market === 'KR' ? 'KRW' : 'USD');
 
@@ -232,4 +232,4 @@ export const RECORD_TYPE_LABEL: { [K in RecordType]: string } = {
   DIVIDEND: '배당', CASH_ADJUST: '예수금 조정', CASH_BALANCE: '예수금',
 };
 export const CURRENCY_LABEL: { [K in Currency]: string } = { KRW: '원화', USD: '달러' };
-export const GOAL_TYPE_LABEL: { [K in GoalType]: string } = { ONE_TIME: '1회성', RECURRING: '반복' };
+export const GOAL_TYPE_LABEL: { [K in GoalType]: string } = { ONE_TIME: '1회성', RECURRING: '반복', SUBSCRIPTION: '구독' };

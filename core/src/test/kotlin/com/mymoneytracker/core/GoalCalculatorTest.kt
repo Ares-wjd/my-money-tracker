@@ -160,4 +160,68 @@ class GoalCalculatorTest {
         assertEquals(300.0, summary.goals.single().allocated, 1e-9)
         assertEquals(listOf("d"), summary.completed.map { it.id })
     }
+
+    // ---------------------------------------------------------------- 구독 (v2.19, 웹 goals.test.ts 와 같은 케이스)
+
+    @Test
+    fun subscriptionsPayMonthlyWithoutAllocation() {
+        val account = SavingsAccount(id = "a", name = "IT", subAccounts = listOf(SavingsSubAccount("CMA", balance = 1_000_000.0)))
+        val goals = listOf(
+            SavingsGoal(id = "one", accountId = "a", name = "노트북", amount = 3_000_000.0, dueDate = LocalDate.of(2027, 4, 8)),
+            SavingsGoal(id = "sub", accountId = "a", name = "노트북 구독", type = GoalType.SUBSCRIPTION, amount = 120_000.0,
+                dueDate = LocalDate.of(2026, 8, 15), intervalMonths = 48),
+            SavingsGoal(id = "future", accountId = "a", name = "태블릿 구독", type = GoalType.SUBSCRIPTION, amount = 50_000.0,
+                dueDate = LocalDate.of(2027, 1, 10), intervalMonths = 12),
+            SavingsGoal(id = "endless", accountId = "a", name = "OTT", type = GoalType.SUBSCRIPTION, amount = 17_000.0,
+                dueDate = LocalDate.of(2025, 5, 3), intervalMonths = 0),
+            SavingsGoal(id = "done", accountId = "a", name = "끝난 구독", type = GoalType.SUBSCRIPTION, amount = 10_000.0,
+                dueDate = LocalDate.of(2025, 1, 20), intervalMonths = 12),
+        )
+        val summary = GoalCalculator.summarize(account, goals, today)
+        // 구독은 잔액 배분에서 빠진다 → 1회성 목표가 잔액을 다 받는다
+        val one = summary.goals.single { it.goal.id == "one" }
+        assertEquals(1_000_000.0, one.allocated, 1e-6)
+        assertEquals(2_000_000.0 / 6, one.monthlyPayment, 1e-6)
+        assertEquals(listOf("sub", "endless", "future", "one"), summary.goals.map { it.goal.id })
+        val sub = summary.goals.single { it.goal.id == "sub" }
+        assertEquals(LocalDate.of(2026, 10, 15), sub.nextDueDate)
+        assertEquals(120_000.0, sub.monthlyPayment, 1e-9)
+        assertEquals(0.0, sub.allocated, 1e-9)
+        val s = sub.subscription!!
+        assertTrue(s.active)
+        assertEquals(2, s.paid)
+        assertEquals(46, s.paymentsLeft)
+        assertEquals(LocalDate.of(2030, 7, 15), s.lastDate)
+        assertEquals(5_520_000.0, s.remainingTotal!!, 1e-6)
+        // 시작 전 달은 0원
+        val future = summary.goals.single { it.goal.id == "future" }
+        assertEquals(0.0, future.monthlyPayment, 1e-9)
+        assertEquals(false, future.subscription!!.active)
+        assertEquals(12, future.subscription!!.paymentsLeft)
+        // 끝 없음: 남은 횟수·마지막 날 없음
+        val endless = summary.goals.single { it.goal.id == "endless" }.subscription!!
+        assertEquals(null, endless.paymentsLeft)
+        assertEquals(null, endless.lastDate)
+        assertEquals(18, endless.paid)
+        assertEquals(LocalDate.of(2026, 11, 3), summary.goals.single { it.goal.id == "endless" }.nextDueDate)
+        // 이번 달 넣을 금액 = 1회성 + 구독 중인 달의 월 금액, 목표 금액 합계에는 구독을 넣지 않는다
+        assertEquals(2_000_000.0 / 6 + 120_000 + 17_000, summary.totalMonthlyPayment, 1e-6)
+        assertEquals(3_000_000.0, summary.totalGoalAmount, 1e-9)
+        // 기간이 끝난 구독은 완료한 목표로
+        assertEquals(listOf("done"), summary.completed.map { it.id })
+    }
+
+    @Test
+    fun subscriptionPaymentTodayIsStillLeft() {
+        val goal = SavingsGoal(id = "s", accountId = "a", name = "구독", type = GoalType.SUBSCRIPTION, amount = 1_000.0,
+            dueDate = today, intervalMonths = 3)
+        val s = GoalCalculator.subscriptionStatus(goal, today)
+        assertEquals(0, s.paid)
+        assertEquals(3, s.paymentsLeft)
+        assertEquals(today, GoalCalculator.subscriptionNextDate(goal, today))
+        assertEquals(LocalDate.of(2026, 12, 8), s.lastDate)
+        // 마지막 결제일의 달까지는 끝나지 않았다
+        assertEquals(false, GoalCalculator.subscriptionEnded(goal, LocalDate.of(2026, 12, 31)))
+        assertEquals(true, GoalCalculator.subscriptionEnded(goal, LocalDate.of(2027, 1, 1)))
+    }
 }

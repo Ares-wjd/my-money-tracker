@@ -20,6 +20,8 @@ import com.mymoneytracker.app.ui.common.cardTitleStyle
 import com.mymoneytracker.app.ui.theme.LocalMoneyColors
 import com.mymoneytracker.app.ui.common.appCardBorder
 import com.mymoneytracker.core.goals.GoalUnit
+import com.mymoneytracker.core.model.SavingsGoal
+import com.mymoneytracker.core.goals.SubscriptionStatus
 import com.mymoneytracker.core.goals.SavingsSummary
 import kotlin.math.roundToLong
 import androidx.compose.foundation.layout.PaddingValues
@@ -142,7 +144,8 @@ private fun SavingsSummaryCard(summary: SavingsSummary, onClick: () -> Unit) {
             // 목표 하나 또는 그룹 하나씩 (하나로 계산하는 그룹은 합계로)
             summary.units.forEach { unit ->
                 when (unit) {
-                    is GoalUnit.Single -> GoalLine(unit.progress.goal.name, unit.progress.achievedRate, unit.progress.allocated, unit.progress.goal.amount, unit.progress.monthlyPayment)
+                    is GoalUnit.Single -> unit.progress.subscription?.let { s -> SubscriptionLine(unit.progress.goal, s, unit.progress.monthlyPayment) }
+                        ?: GoalLine(unit.progress.goal.name, unit.progress.achievedRate, unit.progress.allocated, unit.progress.goal.amount, unit.progress.monthlyPayment)
                     is GoalUnit.Group -> {
                         val c = unit.combined
                         if (c != null) {
@@ -168,6 +171,29 @@ private fun GoalLine(name: String, rate: Double, allocated: Double, amount: Doub
         Row {
             Text(
                 "${MoneyFormat.shortWon(allocated).removeSuffix("원")} / ${MoneyFormat.shortWon(amount)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            Text("월 ${MoneyFormat.won(monthly)}", style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+/** 구독 목표 한 줄 (v2.19): 이름 · "구독" · 기간 막대 · "월 12만원 · 2030.11까지 · 남은 46회" · 이번 달 넣을 금액. */
+@Composable
+private fun SubscriptionLine(goal: SavingsGoal, s: SubscriptionStatus, monthly: Double) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(goal.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1)
+            Text("구독", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
+        }
+        if (goal.intervalMonths > 0) GoalProgressBar((s.paid.toDouble() / goal.intervalMonths).toFloat())
+        Row {
+            Text(
+                "월 ${MoneyFormat.shortWon(goal.amount)} · " +
+                    (s.lastDate?.let { "${it.year}.${it.monthValue}까지 · 남은 ${s.paymentsLeft}회" } ?: "끝 없음") +
+                    if (!s.active) " · 시작 전" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),

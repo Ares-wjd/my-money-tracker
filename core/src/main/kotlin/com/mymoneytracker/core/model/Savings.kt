@@ -30,6 +30,8 @@ data class SavingsAccount(
 enum class GoalType(val label: String) {
     ONE_TIME("1회성"),
     RECURRING("반복"),
+    /** 매달 같은 돈이 나가는 구독 (v2.19): amount = 월 금액, dueDate = 첫 결제일, intervalMonths = 기간 (0 = 끝 없음). */
+    SUBSCRIPTION("구독"),
 }
 
 /** 목적통장의 목표. */
@@ -40,9 +42,9 @@ data class SavingsGoal(
     val type: GoalType = GoalType.ONE_TIME,
     /** 목표 금액 (원). */
     val amount: Double,
-    /** 1회성: 목표일, 반복: 기준이 되는 지출일 (지나면 주기만큼 자동으로 넘어간다). */
+    /** 1회성: 목표일, 반복: 기준이 되는 지출일 (지나면 주기만큼 자동으로 넘어간다), 구독: 첫 결제일. */
     val dueDate: LocalDate,
-    /** 반복 주기 (개월). 반복 목표에서만 사용. */
+    /** 반복: 주기 (개월). 구독: 기간 (개월, 0 = 끝 없음). */
     val intervalMonths: Int = 12,
     val createdAt: Long = 0L,
     /** 속한 그룹 (1회성만). 없으면 null. */

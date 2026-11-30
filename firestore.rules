@@ -192,7 +192,7 @@ service cloud.firestore {
                        'groupId', 'lastSpentDate', 'spentDates', 'completedDate'])
           && str(data().accountId, 100)
           && str(data().name, 100)
-          && data().type in ['ONE_TIME', 'RECURRING']
+          && data().type in ['ONE_TIME', 'RECURRING', 'SUBSCRIPTION']
           && num(data().amount)
           && date(data().dueDate)
           && data().intervalMonths is int && data().intervalMonths >= 0 && data().intervalMonths <= 1200
