@@ -62,9 +62,6 @@ object Dividends {
     const val KR_TAX = 0.154
     const val US_TAX = 0.15
 
-    /** 지급일을 모르는 확정 일정은 기준일이 이만큼 지나면 뺀다. */
-    private const val UNKNOWN_PAY_DAYS = 30L
-
     private fun inAccounts(accountId: String, accountIds: Set<String>?) = accountIds == null || accountId in accountIds
 
     /** 받은 날 환율: 매매일 환율 → 그날 이전 환율 → 지금 환율. */
@@ -115,16 +112,30 @@ object Dividends {
                 val usd = h.currency == Currency.USD
                 val fx = if (usd) fxNow ?: continue else 1.0
                 val confirmedMonths = mutableSetOf<YearMonth>()
+                val thisMonth = YearMonth.from(today)
+                // 배당 기록이 있는 달 (지급일 모르는 확정 일정을 받은 것으로 볼 때 씀, v2.20)
+                val recordedMonths = records.filter {
+                    it.type == RecordType.DIVIDEND && it.holdingId == h.id && it.accountId == account.account.id
+                }.map { YearMonth.from(it.date) }.toSet()
                 MarketKeys.of(h)?.let { key ->
                     for (e in snapshot.dividends[key].orEmpty()) {
                         val pay = e.pay
-                        val keep = if (pay != null) !pay.isBefore(today) else !e.record.isBefore(today.minusDays(UNKNOWN_PAY_DAYS))
                         val day = pay ?: e.record
-                        if (!keep || day.isAfter(horizon) || e.perShare <= 0) continue
+                        // 지급일을 모르면 기준일이 있는 달
+                        val month = YearMonth.from(day)
+                        if (day.isAfter(horizon) || e.perShare <= 0) continue
+                        if (pay != null) {
+                            if (pay.isBefore(today)) continue
+                        } else {
+                            // 그 달이 지났으면 빼고, 그 달에 이 종목 배당 기록이 있으면 받은 것으로 보고 뺀다 (그 달 추정도 막음)
+                            if (month < thisMonth) continue
+                            if (month in recordedMonths) {
+                                confirmedMonths += month
+                                continue
+                            }
+                        }
                         val tax = if (e.currency == Currency.USD) US_TAX else KR_TAX
                         val local = e.perShare * qty * (1 - tax)
-                        // 지급일을 모르면 기준일이 있는 달 (이미 지났으면 이번 달)
-                        val month = YearMonth.from(pay ?: maxOf(e.record, today))
                         confirmedMonths += month
                         result += DividendItem(DividendKind.CONFIRMED, pay, month, h, account.account.id, local, local * fx)
                     }

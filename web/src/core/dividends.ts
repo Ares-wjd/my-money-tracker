@@ -43,7 +43,6 @@ export interface DividendHome {
 
 export const KR_TAX = 0.154;
 export const US_TAX = 0.15;
-const UNKNOWN_PAY_DAYS = 30;
 
 const monthOf = (date: string) => date.slice(0, 7);
 const plusYears = (date: string, years: number) => plusMonths(date, 12 * years);
@@ -113,14 +112,28 @@ export function plannedDividends(
       const fx = isUsd(h) ? fxNow : 1;
       if (fx === null) continue;
       const confirmedMonths = new Set<string>();
+      const thisMonth = monthOf(today);
+      // 배당 기록이 있는 달 (지급일 모르는 확정 일정을 받은 것으로 볼 때 씀, v2.20)
+      const recordedMonths = new Set(
+        records.filter((r) => r.type === 'DIVIDEND' && r.holdingId === h.id && r.accountId === account.account.id).map((r) => monthOf(r.date)),
+      );
       const key = keyOf(h);
       for (const e of key === null ? [] : snapshot.dividends?.get(key) ?? []) {
-        const keep = e.pay !== null ? e.pay >= today : e.record >= plusDays(today, -UNKNOWN_PAY_DAYS);
         const day = e.pay ?? e.record;
-        if (!keep || day > horizon || e.perShare <= 0) continue;
+        // 지급일을 모르면 기준일이 있는 달
+        const month = monthOf(day);
+        if (day > horizon || e.perShare <= 0) continue;
+        if (e.pay !== null) {
+          if (e.pay < today) continue;
+        } else {
+          // 그 달이 지났으면 빼고, 그 달에 이 종목 배당 기록이 있으면 받은 것으로 보고 뺀다 (그 달 추정도 막음)
+          if (month < thisMonth) continue;
+          if (recordedMonths.has(month)) {
+            confirmedMonths.add(month);
+            continue;
+          }
+        }
         const local = e.perShare * qty * (1 - (e.currency === 'USD' ? US_TAX : KR_TAX));
-        // 지급일을 모르면 기준일이 있는 달 (이미 지났으면 이번 달)
-        const month = monthOf(e.pay ?? (e.record > today ? e.record : today));
         confirmedMonths.add(month);
         out.push({ kind: 'CONFIRMED', date: e.pay, month, holding: h, accountId: account.account.id, amountLocal: local, amountKrw: local * fx });
       }

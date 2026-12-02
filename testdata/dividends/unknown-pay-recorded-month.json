@@ -1,0 +1,41 @@
+{
+  "name": "지급일 모르는 한투 일정 (v2.20): KODEX 기준일 11/28 은 달이 지나 뺌, 12/30 은 12월 기록이 없어 남음. TIGER 기준일 12/1 은 12/2 받은 기록이 있어 빼고 그 달 1년 전 추정(12/20)도 넣지 않음",
+  "today": "2026-12-02",
+  "accounts": {
+    "a": { "name": "국내", "kind": "GENERAL", "createdAt": 1 }
+  },
+  "holdings": {
+    "k": { "accountId": "a", "name": "KODEX 200", "code": "069500", "market": "KR", "assetType": "ETF", "createdAt": 1 },
+    "t": { "accountId": "a", "name": "TIGER 미국배당다우존스", "code": "458730", "market": "KR", "assetType": "ETF", "createdAt": 2 }
+  },
+  "records": {
+    "b1": { "accountId": "a", "type": "BUY", "date": "2025-01-02", "holdingId": "k", "quantity": 100, "price": 30000, "createdAt": 1 },
+    "b2": { "accountId": "a", "type": "BUY", "date": "2025-01-02", "holdingId": "t", "quantity": 10, "price": 10000, "createdAt": 2 },
+    "d1": { "accountId": "a", "type": "DIVIDEND", "date": "2025-12-20", "holdingId": "t", "amount": 800, "createdAt": 3 },
+    "d2": { "accountId": "a", "type": "DIVIDEND", "date": "2026-12-02", "holdingId": "t", "amount": 846, "createdAt": 4 }
+  },
+  "market": {
+    "price_KR_069500": { "latest": 35000, "latestDate": "2026-12-02" },
+    "price_KR_458730": { "latest": 12000, "latestDate": "2026-12-02" },
+    "dividends": {
+      "fetchedOn": "2026-12-02",
+      "schedule": {
+        "KR_069500": [
+          { "record": "2026-11-28", "pay": null, "perShare": 300, "currency": "KRW" },
+          { "record": "2026-12-30", "pay": null, "perShare": 300, "currency": "KRW" }
+        ],
+        "KR_458730": [{ "record": "2026-12-01", "pay": null, "perShare": 100, "currency": "KRW" }]
+      }
+    }
+  },
+  "expect": {
+    "received": [
+      ["2025-12-20", "t", 800],
+      ["2026-12-02", "t", 846]
+    ],
+    "planned": [
+      ["CONFIRMED", "2026-12", null, "k", 25380],
+      ["ESTIMATED", "2027-12", "2027-12-02", "t", 846]
+    ]
+  }
+}
