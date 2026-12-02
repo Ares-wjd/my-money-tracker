@@ -5,14 +5,14 @@ import { amount, decimal, rate as formatRate, signedWon, usd, won } from '../cor
 import { HOLDING_SORTS, HOLDING_SORT_LABEL, convert, cumulativeInvested, displayConversion, noRateReason, shortSells, sortHoldings, type HoldingValuation, type NoRateReason } from '../core/portfolio';
 import { useAppData, useData } from '../data/DataContext';
 import { Card, CurrencyToggle, ListLink, NotFound, Row, Stat, TickerBadge, TickerLegend, Warning, profitClass, tickerGroup } from '../components/ui';
-import { ASSET_TYPE_LABEL, RECORD_TYPE_LABEL, marketCurrency, type Currency, type Record, type RecordType } from '../model';
+import { ASSET_TYPE_LABEL, RECORD_TYPE_LABEL, marketCurrency, needsSettlement, type Currency, type Record, type RecordType } from '../model';
 import type { CashDetail } from '../core/cash';
 import { AccountForm } from '../forms/AccountForm';
 import { CashForm } from '../forms/CashForm';
 import { HoldingForm } from '../forms/HoldingForm';
 import { RecordForm } from '../forms/RecordForm';
 import { AddRecordMenu, RecordRow } from '../records/RecordList';
-import { accountDescription, shortSellLabel } from './text';
+import { accountDescription, shortSellLabel, unsettledLabel } from './text';
 import { periodLine, usePeriodSeries } from './periodData';
 import { allShown, applyRecordFilter, presentTypes, recordFilterLabel, toggleAll, toggleType } from '../core/recordFilter';
 
@@ -59,6 +59,8 @@ export function AccountDetailPage() {
   // 계산 순서상 보유 수량이 모자라 계산되지 않는 매도 (이 계좌)
   const shorts = shortSells(allRecords).filter((x) => x.record.accountId === accountId);
   const shortById = new Map(shorts.map((x) => [x.record.id, x]));
+  // 정산 전 매매 (v2.21): 제비용 없이 임시로 넣은 직접 입력 매수·매도
+  const unsettled = allRecords.filter(needsSettlement).sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.createdAt - b.createdAt));
   // 수익률을 계산할 수 없을 때 그 이유
   const noRate = noRateReason(accountId, summary.investedKrw, allRecords);
   const hidden = hiddenByAccount[accountId] ?? readHidden(accountId);
@@ -278,6 +280,16 @@ export function AccountDetailPage() {
             {shorts.map((x) => (
               <button key={x.record.id} className="text-button inline short-sell-link" onClick={() => setDialog({ kind: 'record', type: 'SELL', existing: x.record })}>
                 {shortSellLabel(x, data.lookup.holding(x.record.holdingId ?? ''))}
+              </button>
+            ))}
+          </div>
+        )}
+        {unsettled.length > 0 && (
+          <div className="short-sells unsettled">
+            <span><strong className="unsettled-tag">정산 전 매매 {unsettled.length}건</strong> — 제비용 없이 임시로 넣은 매수·매도입니다. 증권사 체결 내역을 보고 체결금액·정산금액을 채우세요.</span>
+            {unsettled.map((r) => (
+              <button key={r.id} className="text-button inline short-sell-link" onClick={() => setDialog({ kind: 'record', type: r.type, existing: r })}>
+                {unsettledLabel(r, data.lookup.holding(r.holdingId ?? ''))}
               </button>
             ))}
           </div>

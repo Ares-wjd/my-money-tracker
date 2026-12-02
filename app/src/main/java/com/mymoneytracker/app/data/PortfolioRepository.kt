@@ -197,6 +197,11 @@ class PortfolioRepository(
             "externalId" to record.externalId,
             "memo" to record.memo,
             F_CREATED_AT to if (record.createdAt > 0) record.createdAt else System.currentTimeMillis(),
+        ) + listOfNotNull(
+            // 체결금액·정산금액 (v2.21): 쓴 기록만 넣는다
+            record.tradeAmount?.let { "tradeAmount" to it },
+            record.settleAmount?.let { "settleAmount" to it },
+            if (record.costConfirmed) "costConfirmed" to true else null,
         )
 
     /** 기록의 입력 시각(같은 날 계산 순서)만 바꾼다: 한투 주문 시각으로 바로잡기, 데이터 점검 [매수 먼저 계산] (v2.12). */
@@ -289,6 +294,9 @@ class PortfolioRepository(
             externalId = getString("externalId"),
             memo = getString("memo").orEmpty(),
             createdAt = getLong(F_CREATED_AT) ?: 0L,
+            tradeAmount = getDouble("tradeAmount"),
+            settleAmount = getDouble("settleAmount"),
+            costConfirmed = getBoolean("costConfirmed") ?: false,
         )
     }
 

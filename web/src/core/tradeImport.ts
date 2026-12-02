@@ -115,6 +115,8 @@ export interface ImportRow {
   price: number;
   quantity: number;
   cost: number;
+  /** 제비용합 칸을 썼는지 (0 포함, = 제비용 확정 v2.21) */
+  costConfirmed?: boolean;
   /** 이 계좌의 기존 종목 */
   holding: Holding | null;
   /** 새 종목 키 */
@@ -215,7 +217,7 @@ export function analyzeImport(
         assetType: o?.assetType ?? guessAssetType(name, code, allHoldings),
       });
     }
-    return { index, status: 'OK', date, type, price: price!, quantity, cost: cost!, holding, newKey: key, error: null };
+    return { index, status: 'OK', date, type, price: price!, quantity, cost: cost!, costConfirmed: cells[COL.COST] !== '', holding, newKey: key, error: null };
   });
 
   // 중복 의심: 이미 있는 기록과 날짜·종목·구분·수량·단가가 같음
@@ -252,6 +254,7 @@ export function buildImportRecords(rows: readonly ImportRow[], accountId: string
     out.push([row.index, {
       id: '', accountId, type: row.type!, date: row.date!, currency: 'KRW', amount: 0, krwAmount: 0, toAccountId: null,
       holdingId, quantity: row.quantity, price: row.price, fee: 0, tax: 0, cost: row.cost, initial: false, externalId: null, memo: '', createdAt: 0,
+      ...(row.costConfirmed ? { costConfirmed: true } : {}),
     }]);
   }
   return out;

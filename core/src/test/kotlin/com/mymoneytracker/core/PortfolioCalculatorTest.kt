@@ -145,11 +145,26 @@ class PortfolioCalculatorTest {
         val r2 = total.applyTo(base)
         assertEquals(0.0, r2.fee + r2.tax, 1e-9)
         assertEquals(1_500.0, r2.totalCost, 1e-9)
-        // 다시 열 때: 수수료·세금이 있으면 나눠서, 없으면 제비용합으로
-        assertEquals(CostInput(null, 100.0, null), CostInput.of(r1))
+        // 다시 열 때: 수수료·세금이 있으면 나눠서 (비웠던 세금은 0), 없으면 제비용합으로
+        assertEquals(CostInput(null, 100.0, 0.0), CostInput.of(r1))
         assertEquals(CostInput(1_500.0, null, null), CostInput.of(r2))
         assertEquals(CostInput(null, null, null), CostInput.of(base))
         assertFalse(CostInput(null, null, null).partsLocked)
+        // 제비용 확정 (v2.21): 한 칸이라도 쓰면 확정, 0을 쓰면 0으로 확정되고 다시 열면 0
+        assertTrue(r1.costConfirmed)
+        assertTrue(r2.costConfirmed)
+        val zero = CostInput(total = 0.0, fee = null, tax = null).applyTo(base)
+        assertTrue(zero.costConfirmed)
+        assertFalse(zero.needsSettlement)
+        assertEquals(CostInput(0.0, null, null), CostInput.of(zero))
+        val zeroParts = CostInput(total = null, fee = 0.0, tax = null).applyTo(base)
+        assertTrue(zeroParts.costConfirmed)
+        assertEquals(0.0, zeroParts.tax, 0.0)
+        val blank = CostInput(null, null, null).applyTo(base)
+        assertFalse(blank.costConfirmed)
+        assertTrue(blank.needsSettlement)
+        // 예전 기록 (확정 표시 없이 제비용합 0) 은 정산 전
+        assertTrue(base.copy(cost = 0.0).needsSettlement)
     }
 
     @Test

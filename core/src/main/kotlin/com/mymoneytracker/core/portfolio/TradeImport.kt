@@ -122,6 +122,8 @@ object TradeImport {
         val price: Double = 0.0,
         val quantity: Double = 0.0,
         val cost: Double = 0.0,
+        /** 제비용합 칸을 썼는지 (0 포함, = 제비용 확정 v2.21) */
+        val costConfirmed: Boolean = false,
         /** 이 계좌의 기존 종목 */
         val holding: Holding? = null,
         /** 새 종목 키 ([NewHolding.key]) */
@@ -221,7 +223,7 @@ object TradeImport {
                 newHoldings[key] = overrides[key]?.copy(name = name.ifEmpty { code }, code = code)
                     ?: NewHolding(key, name.ifEmpty { code }, code, guessMarket(code, allHoldings), guessAssetType(name, code, allHoldings))
             }
-            Row(index, Status.OK, date, type, price!!, quantity, cost!!, holding, key)
+            Row(index, Status.OK, date, type, price!!, quantity, cost!!, cells[COST].isNotEmpty(), holding, key)
         }
 
         // 중복 의심: 이미 있는 기록과 날짜·종목·구분·수량·단가가 같음
@@ -264,6 +266,7 @@ object TradeImport {
                 quantity = row.quantity,
                 price = row.price,
                 cost = row.cost,
+                costConfirmed = row.costConfirmed,
             )
         }
 }

@@ -17,6 +17,10 @@ describe('Firestore 저장 형식', () => {
     expect(toRecord('r1', recordDoc(r))).toEqual(r);
     // 폰과 같은 17개 필드 (보안 규칙의 허용 목록, 제비용합 cost 포함)
     expect(Object.keys(recordDoc(r))).toHaveLength(17);
+    // 체결금액·정산금액·제비용 확정 (v2.21): 쓴 기록만 저장하고 다시 읽어도 같다
+    const t = record({ id: 'r2', accountId: 'a1', type: 'BUY', date: '2026-12-02', holdingId: 'h1', quantity: 37, price: 1_234_567 / 37, cost: 185, tradeAmount: 1_234_567, settleAmount: 1_234_752, costConfirmed: true, createdAt: 10 });
+    expect(toRecord('r2', recordDoc(t))).toEqual(t);
+    expect(Object.keys(recordDoc(t))).toHaveLength(20);
   });
 
   it('createdAt 이 없으면 저장 시각을 넣는다', () => {

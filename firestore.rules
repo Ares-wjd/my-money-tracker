@@ -87,7 +87,8 @@ service cloud.firestore {
         allow read, delete: if isOwner(uid);
         allow create, update: if isOwner(uid)
           && onlyKeys(['accountId', 'type', 'date', 'currency', 'amount', 'krwAmount', 'toAccountId', 'holdingId',
-                       'quantity', 'price', 'fee', 'tax', 'cost', 'initial', 'externalId', 'memo', 'createdAt'])
+                       'quantity', 'price', 'fee', 'tax', 'cost', 'initial', 'externalId', 'memo', 'createdAt',
+                       'tradeAmount', 'settleAmount', 'costConfirmed'])
           && str(data().accountId, 100)
           && data().type in ['DEPOSIT', 'WITHDRAW', 'TRANSFER', 'EXCHANGE', 'BUY', 'SELL', 'DIVIDEND', 'CASH_ADJUST', 'CASH_BALANCE']
           && date(data().date)
@@ -101,6 +102,9 @@ service cloud.firestore {
           && num(data().fee)
           && num(data().tax)
           && optNum(data().get('cost', null))
+          && optNum(data().get('tradeAmount', null))
+          && optNum(data().get('settleAmount', null))
+          && optBool(data().get('costConfirmed', null))
           && data().initial is bool
           && optStr(data().get('externalId', null), 100)
           && str(data().memo, 300)

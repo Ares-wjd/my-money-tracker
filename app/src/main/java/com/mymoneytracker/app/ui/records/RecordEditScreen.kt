@@ -47,6 +47,7 @@ import com.mymoneytracker.app.ui.common.formatDate
 import com.mymoneytracker.core.MoneyFormat
 import com.mymoneytracker.core.model.AssetType
 import com.mymoneytracker.core.model.CostInput
+import com.mymoneytracker.core.model.TradeInput
 import com.mymoneytracker.core.model.Currency
 import com.mymoneytracker.core.model.Record
 import com.mymoneytracker.core.model.RecordType
@@ -151,6 +152,9 @@ private fun RecordForm(
 ) {
     fun text(value: Double?): String =
         if (value == null || value == 0.0) "" else MoneyFormat.decimal(value, 6).replace(",", "")
+    // 제비용 칸은 0도 "확정한 0"이라 그대로 보여준다 (v2.21)
+    fun textWithZero(value: Double?): String =
+        if (value == null) "" else MoneyFormat.decimal(value, 6).replace(",", "")
 
     val initialRate = when {
         initial != null && initial.currency == Currency.USD && initial.amount > 0 -> initial.krwAmount / initial.amount
@@ -171,9 +175,12 @@ private fun RecordForm(
     var priceText by rememberSaveable { mutableStateOf(text(initial?.price)) }
     // 제비용: 수수료나 세금이 있으면 나눠서, 아니면 제비용합으로 연다
     val initialCost = CostInput.of(initial)
-    var costText by rememberSaveable { mutableStateOf(text(initialCost.total)) }
-    var feeText by rememberSaveable { mutableStateOf(text(initialCost.fee)) }
-    var taxText by rememberSaveable { mutableStateOf(text(initialCost.tax)) }
+    var costText by rememberSaveable { mutableStateOf(textWithZero(initialCost.total)) }
+    var feeText by rememberSaveable { mutableStateOf(textWithZero(initialCost.fee)) }
+    var taxText by rememberSaveable { mutableStateOf(textWithZero(initialCost.tax)) }
+    // 체결금액·정산금액 (v2.21, 선택)
+    var tradeText by rememberSaveable { mutableStateOf(text(initial?.tradeAmount)) }
+    var settleText by rememberSaveable { mutableStateOf(text(initial?.settleAmount)) }
     // 환전: 입력한 순서 (최근 두 칸으로 나머지 한 칸을 자동 계산). 기존 기록은 원화·달러를 입력한 것으로 본다 → 환율이 자동
     var exchangeEdited by rememberSaveable { mutableStateOf(if (initial?.type == RecordType.EXCHANGE) "KRW,USD" else "") }
     var memo by rememberSaveable { mutableStateOf(initial?.memo.orEmpty()) }
@@ -200,6 +207,14 @@ private fun RecordForm(
     val quantity = MoneyFormat.parseDecimal(quantityText)
     val price = MoneyFormat.parseDecimal(priceText)
     val cost = CostInput(MoneyFormat.parseDecimal(costText), MoneyFormat.parseDecimal(feeText), MoneyFormat.parseDecimal(taxText))
+    val trade = TradeInput(
+        sell = type == RecordType.SELL,
+        quantity = quantity,
+        price = price,
+        tradeAmount = MoneyFormat.parseDecimal(tradeText),
+        settleAmount = MoneyFormat.parseDecimal(settleText),
+        cost = cost,
+    )
     // 고를 수 있는 종목 (v2.17): 매수·배당은 숨긴 종목 빼고, 매도는 지금 보유한 종목만. 고치는 기록의 종목은 남긴다.
     val holdings = HoldingChoices.forRecord(type, accountId, data.holdings, data.records, initial?.holdingId ?: presetHoldingId)
     val hiddenCount = HoldingChoices.hiddenCount(accountId, data.holdings)
@@ -227,8 +242,8 @@ private fun RecordForm(
         }
         RecordType.BUY, RecordType.SELL -> when {
             holding == null -> noHolding
-            quantity == null || quantity <= 0 -> "수량을 입력하세요."
-            price == null || price < 0 -> "단가를 입력하세요."
+            trade.problem() != null -> trade.problem()
+            quantity == null -> "수량을 입력하세요."
             type == RecordType.SELL && quantity > sellHeld(data.records, initial, accountId, holding.id, date, quantity) + 1e-9 ->
                 "매도 수량이 이 매도 시점의 보유 수량(${MoneyFormat.decimal(sellHeld(data.records, initial, accountId, holding.id, date, quantity))})보다 많습니다."
             else -> null
@@ -349,50 +364,77 @@ private fun RecordForm(
                 } else {
                     val gold = holding?.assetType == AssetType.GOLD
                     NumberField(if (gold) "수량 (g)" else "수량", quantityText, { quantityText = it })
+                    // 체결금액을 쓰면 단가는 체결금액 ÷ 수량으로 자동 계산 (잠김, 소수점까지 저장)
                     NumberField(
-                        "단가 (${holdingCurrency.label}${if (gold) ", 1g당" else ""})",
-                        priceText,
+                        "단가 (${holdingCurrency.label}${if (gold) ", 1g당" else ""})" + if (trade.priceLocked) " · 자동 계산" else "",
+                        if (trade.priceLocked) trade.effectivePrice?.let { MoneyFormat.decimal(it, 6).replace(",", "") }.orEmpty() else priceText,
                         { priceText = it },
+                        enabled = !trade.priceLocked,
                         preview = { MoneyFormat.amountPreview(holdingCurrency, it) },
                     )
-                    // 수수료·세금을 쓰면 제비용합은 자동 계산(잠김), 제비용합만 쓰면 수수료·세금이 잠긴다
+                    SectionCard(title = "체결·정산 (선택)") {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                NumberField(
+                                    "체결금액", tradeText, { tradeText = it },
+                                    modifier = Modifier.weight(1f),
+                                    preview = { MoneyFormat.amountPreview(holdingCurrency, it) },
+                                )
+                                NumberField(
+                                    "정산금액", settleText, { settleText = it },
+                                    modifier = Modifier.weight(1f),
+                                    preview = { MoneyFormat.amountPreview(holdingCurrency, it) },
+                                )
+                            }
+                            Text(
+                                "증권사 체결 내역의 금액을 쓰면 단가(체결금액 ÷ 수량)와 제비용합(정산금액과 체결금액의 차이)을 자동으로 계산합니다. " +
+                                    "거래 직후에는 비워 두고 나중에 채워도 됩니다.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    // 수수료·세금을 쓰면 제비용합은 자동 계산(잠김), 제비용합만 쓰면 수수료·세금이 잠긴다. 정산금액이 있으면 제비용합은 그 차이 (잠김)
                     SectionCard(title = "제비용") {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             NumberField(
-                                "제비용합",
-                                if (cost.totalLocked) text(cost.effectiveTotal) else costText,
+                                if (trade.settledCost != null) "제비용합 · 자동 계산" else "제비용합",
+                                if (trade.costTotalLocked) textWithZero(trade.effectiveCost) else costText,
                                 { costText = it },
-                                enabled = !cost.totalLocked,
+                                enabled = !trade.costTotalLocked,
                                 preview = { MoneyFormat.amountPreview(holdingCurrency, it) },
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 NumberField(
                                     "수수료", feeText, { feeText = it },
                                     modifier = Modifier.weight(1f),
-                                    enabled = !cost.partsLocked,
+                                    enabled = !trade.costPartsLocked,
                                     preview = { MoneyFormat.amountPreview(holdingCurrency, it) },
                                 )
                                 NumberField(
                                     "세금", taxText, { taxText = it },
                                     modifier = Modifier.weight(1f),
-                                    enabled = !cost.partsLocked,
+                                    enabled = !trade.costPartsLocked,
                                     preview = { MoneyFormat.amountPreview(holdingCurrency, it) },
                                 )
                             }
                             Text(
                                 when {
-                                    cost.breakdown -> "수수료·세금의 합으로 제비용합을 계산합니다."
+                                    trade.settledCost != null && cost.breakdown -> "정산금액으로 제비용합을 계산합니다. 수수료·세금의 합이 같아야 합니다."
+                                    trade.settledCost != null -> "정산금액으로 제비용합을 계산합니다. 수수료·세금은 나눠 써도 됩니다 (선택)."
+                                    cost.breakdown -> "수수료·세금의 합으로 제비용합을 계산합니다. 비운 칸은 0으로 저장합니다."
                                     cost.partsLocked -> "제비용합만 저장합니다. 나눠 쓰려면 제비용합을 비우세요."
-                                    else -> "제비용합만 쓰거나, 수수료·세금을 나눠 쓰세요."
+                                    else -> "제비용합만 쓰거나, 수수료·세금을 나눠 쓰세요. 비워 두면 정산 전 기록으로 표시되고, 정말 0원이면 0을 쓰세요."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                    if (quantity != null && price != null) {
-                        val gross = quantity * price
-                        val total = if (type == RecordType.BUY) gross + cost.effectiveTotal else gross - cost.effectiveTotal
+                    val effectivePrice = trade.effectivePrice
+                    if (quantity != null && effectivePrice != null) {
+                        val gross = quantity * effectivePrice
+                        val total = if (type == RecordType.BUY) gross + trade.effectiveCost else gross - trade.effectiveCost
                         LabeledValue(
                             if (type == RecordType.BUY) "총 매수 금액 (제비용 포함)" else "정산 금액 (제비용 차감)",
                             MoneyFormat.amount(holdingCurrency, total),
@@ -424,9 +466,7 @@ private fun RecordForm(
                         toAccountId = if (type == RecordType.TRANSFER) toAccountId else null,
                     )
                     RecordType.EXCHANGE -> base.copy(currency = currency, amount = amount ?: 0.0, krwAmount = krw ?: 0.0)
-                    RecordType.BUY, RecordType.SELL -> cost.applyTo(
-                        base.copy(holdingId = holdingId, quantity = quantity ?: 0.0, price = price ?: 0.0),
-                    )
+                    RecordType.BUY, RecordType.SELL -> trade.applyTo(base.copy(holdingId = holdingId))
                     RecordType.DIVIDEND -> base.copy(holdingId = holdingId, amount = amount ?: 0.0)
                     RecordType.CASH_ADJUST, RecordType.CASH_BALANCE -> base.copy(currency = currency, amount = amount ?: 0.0)
                 }

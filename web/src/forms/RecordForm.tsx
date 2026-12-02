@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from 'react';
-import { Choice, DateField, FormActions, Modal, NumberField, TextField, WonField, numberText } from '../components/form';
+import { Choice, DateField, FormActions, Modal, NumberField, TextField, WonField, numberText, numberTextWithZero } from '../components/form';
 import { Row } from '../components/ui';
 import { formatDate, today } from '../core/dates';
 import { amount as formatAmount, amountPreview, decimal, manwon, parseDecimal, usd, won } from '../core/format';
-import { NO_COST, buildRecord, costBreakdown, costPartsLocked, effectiveCost, inputFromRecord, recordProblem, type RecordInput } from '../core/recordForm';
+import { NO_COST, buildRecord, costBreakdown, costPartsLocked, inputFromRecord, recordProblem, settledCost, tradeCost, tradeCostPartsLocked, tradeCostTotalLocked, tradeOf, tradePrice, tradePriceLocked, type RecordInput } from '../core/recordForm';
 import { computeExchange, exchangeAutoField, touchExchange, type ExchangeField } from '../core/exchangeInput';
 import { useAppData, useData } from '../data/DataContext';
 import { deleteRecord, saveRecord, saveRecordShowing } from '../data/writes';
@@ -51,7 +51,7 @@ function EditableRecordForm({ accountId, type, existing, presetHoldingId, onClos
     ? inputFromRecord(existing, data.usdKrw)
     : {
         type, date: today(), currency: 'KRW', amount: null, krw: null, rate: data.usdKrw, toAccountId: null,
-        holdingId: presetHoldingId ?? null, quantity: null, price: null, cost: NO_COST, memo: '',
+        holdingId: presetHoldingId ?? null, quantity: null, price: null, tradeAmount: null, settleAmount: null, cost: NO_COST, memo: '',
       };
   const recordType = existing?.type ?? type;
   const [date, setDate] = useState(initial.date);
@@ -64,9 +64,12 @@ function EditableRecordForm({ accountId, type, existing, presetHoldingId, onClos
   const [holdingId, setHoldingId] = useState<string | null>(initial.holdingId);
   const [quantityText, setQuantityText] = useState(numberText(initial.quantity));
   const [priceText, setPriceText] = useState(numberText(initial.price));
-  const [costText, setCostText] = useState(numberText(initial.cost.total));
-  const [feeText, setFeeText] = useState(numberText(initial.cost.fee));
-  const [taxText, setTaxText] = useState(numberText(initial.cost.tax));
+  const [costText, setCostText] = useState(numberTextWithZero(initial.cost.total));
+  const [feeText, setFeeText] = useState(numberTextWithZero(initial.cost.fee));
+  const [taxText, setTaxText] = useState(numberTextWithZero(initial.cost.tax));
+  // 체결금액·정산금액 (v2.21, 선택)
+  const [tradeText, setTradeText] = useState(numberText(initial.tradeAmount));
+  const [settleText, setSettleText] = useState(numberText(initial.settleAmount));
   const [memo, setMemo] = useState(initial.memo);
   // 환전: 입력한 순서 (최근 두 칸으로 나머지 한 칸을 자동 계산). 기존 기록은 원화·달러를 입력한 것으로 본다 → 환율이 자동
   const [exchangeEdited, setExchangeEdited] = useState<ExchangeField[]>(existing?.type === 'EXCHANGE' ? ['KRW', 'USD'] : []);
@@ -87,8 +90,12 @@ function EditableRecordForm({ accountId, type, existing, presetHoldingId, onClos
     type: recordType, date, currency, toAccountId, holdingId, memo,
     amount: pick('USD', amountText), krw: pick('KRW', krwText), rate: pick('RATE', rateText),
     quantity: parseDecimal(quantityText), price: parseDecimal(priceText),
+    tradeAmount: parseDecimal(tradeText), settleAmount: parseDecimal(settleText),
     cost: { total: parseDecimal(costText), fee: parseDecimal(feeText), tax: parseDecimal(taxText) },
   };
+  const trade = tradeOf(input);
+  const tradePriceValue = tradePrice(trade);
+  const settled = settledCost(trade);
   const problem = recordProblem(input, holdings, data.records, existing?.id ?? null, noHolding);
   // 이렇게 저장·삭제하면 다른 매도가 보유 수량이 모자라 계산되지 않게 되는지 (확인 창으로 알림)
   const breakText = (list: ShortSell[]) =>
@@ -176,32 +183,53 @@ function EditableRecordForm({ accountId, type, existing, presetHoldingId, onClos
           ) : (
             <>
               <NumberField label={holding?.assetType === 'GOLD' ? '수량 (g)' : '수량'} value={quantityText} onChange={setQuantityText} />
-              <NumberField label={`단가 (${CURRENCY_LABEL[holdingCurrency]}${holding?.assetType === 'GOLD' ? ', 1g당' : ''})`} value={priceText} onChange={setPriceText} preview={(n) => amountPreview(holdingCurrency, n)} />
+              {/* 체결금액을 쓰면 단가는 체결금액 ÷ 수량으로 자동 계산 (잠김, 소수점까지 저장) */}
+              <NumberField
+                label={`단가 (${CURRENCY_LABEL[holdingCurrency]}${holding?.assetType === 'GOLD' ? ', 1g당' : ''})${tradePriceLocked(trade) ? ' · 자동 계산' : ''}`}
+                value={tradePriceLocked(trade) ? (tradePriceValue === null ? '' : numberText(tradePriceValue, 6)) : priceText}
+                onChange={setPriceText}
+                disabled={tradePriceLocked(trade)}
+                preview={(n) => amountPreview(holdingCurrency, n)}
+              />
               <div className="sub-card">
-                {/* 수수료·세금을 쓰면 제비용합은 자동 계산(잠김), 제비용합만 쓰면 수수료·세금이 잠긴다 */}
+                <strong className="small">체결·정산 (선택)</strong>
+                <div className="field-row">
+                  <NumberField label="체결금액" value={tradeText} onChange={setTradeText} preview={(n) => amountPreview(holdingCurrency, n)} />
+                  <NumberField label="정산금액" value={settleText} onChange={setSettleText} preview={(n) => amountPreview(holdingCurrency, n)} />
+                </div>
+                <p className="muted small">
+                  증권사 체결 내역의 금액을 쓰면 단가(체결금액 ÷ 수량)와 제비용합(정산금액과 체결금액의 차이)을 자동으로 계산합니다. 거래 직후에는 비워 두고 나중에 채워도 됩니다.
+                </p>
+              </div>
+              <div className="sub-card">
+                {/* 수수료·세금을 쓰면 제비용합은 자동 계산(잠김), 제비용합만 쓰면 수수료·세금이 잠긴다. 정산금액이 있으면 제비용합은 그 차이 (잠김) */}
                 <NumberField
-                  label="제비용합"
-                  value={costBreakdown(input.cost) ? numberText(effectiveCost(input.cost)) : costText}
+                  label={settled !== null ? '제비용합 · 자동 계산' : '제비용합'}
+                  value={tradeCostTotalLocked(trade) ? numberTextWithZero(tradeCost(trade)) : costText}
                   onChange={setCostText}
-                  disabled={costBreakdown(input.cost)}
+                  disabled={tradeCostTotalLocked(trade)}
                   preview={(n) => amountPreview(holdingCurrency, n)}
                 />
                 <div className="field-row">
-                  <NumberField label="수수료" value={feeText} onChange={setFeeText} disabled={costPartsLocked(input.cost)} preview={(n) => amountPreview(holdingCurrency, n)} />
-                  <NumberField label="세금" value={taxText} onChange={setTaxText} disabled={costPartsLocked(input.cost)} preview={(n) => amountPreview(holdingCurrency, n)} />
+                  <NumberField label="수수료" value={feeText} onChange={setFeeText} disabled={tradeCostPartsLocked(trade)} preview={(n) => amountPreview(holdingCurrency, n)} />
+                  <NumberField label="세금" value={taxText} onChange={setTaxText} disabled={tradeCostPartsLocked(trade)} preview={(n) => amountPreview(holdingCurrency, n)} />
                 </div>
                 <p className="muted small">
-                  {costBreakdown(input.cost)
-                    ? '수수료·세금의 합으로 제비용합을 계산합니다.'
-                    : costPartsLocked(input.cost)
-                      ? '제비용합만 저장합니다. 나눠 쓰려면 제비용합을 비우세요.'
-                      : '제비용합만 쓰거나, 수수료·세금을 나눠 쓰세요.'}
+                  {settled !== null && costBreakdown(input.cost)
+                    ? '정산금액으로 제비용합을 계산합니다. 수수료·세금의 합이 같아야 합니다.'
+                    : settled !== null
+                      ? '정산금액으로 제비용합을 계산합니다. 수수료·세금은 나눠 써도 됩니다 (선택).'
+                      : costBreakdown(input.cost)
+                        ? '수수료·세금의 합으로 제비용합을 계산합니다. 비운 칸은 0으로 저장합니다.'
+                        : costPartsLocked(input.cost)
+                          ? '제비용합만 저장합니다. 나눠 쓰려면 제비용합을 비우세요.'
+                          : '제비용합만 쓰거나, 수수료·세금을 나눠 쓰세요. 비워 두면 정산 전 기록으로 표시되고, 정말 0원이면 0을 쓰세요.'}
                 </p>
               </div>
-              {input.quantity !== null && input.price !== null && (
+              {input.quantity !== null && tradePriceValue !== null && (
                 <Row
                   label={recordType === 'BUY' ? '총 매수 금액 (제비용 포함)' : '정산 금액 (제비용 차감)'}
-                  value={formatAmount(holdingCurrency, input.quantity * input.price + (recordType === 'BUY' ? 1 : -1) * effectiveCost(input.cost))}
+                  value={formatAmount(holdingCurrency, input.quantity * tradePriceValue + (recordType === 'BUY' ? 1 : -1) * tradeCost(trade))}
                 />
               )}
             </>

@@ -126,9 +126,23 @@ data class Record(
     val externalId: String? = null,
     val memo: String = "",
     val createdAt: Long = 0L,
+    /** 매수·매도의 체결금액 (종목 통화, v2.21). 쓰면 단가 = 체결금액 ÷ 수량. 쓰지 않았으면 null. */
+    val tradeAmount: Double? = null,
+    /** 매수·매도의 정산금액 (종목 통화, v2.21). 체결금액과 함께 쓰면 제비용합을 이것으로 계산. 쓰지 않았으면 null. */
+    val settleAmount: Double? = null,
+    /** 제비용(제비용합·수수료·세금)을 0 포함해 직접 쓴 기록인지 (v2.21). 비워 둔 임시 기록과 정말 0원인 기록을 구분한다. */
+    val costConfirmed: Boolean = false,
 ) {
     /** 계산에 쓰는 제비용합. */
     val totalCost: Double get() = cost ?: (fee + tax)
+
+    /**
+     * 정산 정보를 채워야 하는 임시 매매 기록인지 (v2.21): 직접 입력한 매수·매도 중 정산금액이 없고, 제비용을 확정하지 않았고,
+     * 제비용합이 0인 것. 한투에서 불러온 기록·초기 보유분은 뺀다. 제비용이 정말 0이면 제비용합에 0을 쓰면 빠진다.
+     */
+    val needsSettlement: Boolean
+        get() = (type == RecordType.BUY || type == RecordType.SELL) && externalId == null && !initial &&
+            settleAmount == null && !costConfirmed && totalCost == 0.0
 }
 
 /**
@@ -145,22 +159,98 @@ data class CostInput(val total: Double?, val fee: Double?, val tax: Double?) {
     /** 제비용합 */
     val effectiveTotal: Double get() = if (breakdown) (fee ?: 0.0) + (tax ?: 0.0) else total ?: 0.0
 
-    /** 기록에 넣는다 (수수료·세금·제비용합을 모두 저장). */
+    /** 0 포함 한 칸이라도 썼는지 (= 제비용 확정, v2.21) */
+    val entered: Boolean get() = total != null || fee != null || tax != null
+
+    /** 기록에 넣는다 (수수료·세금·제비용합을 모두 저장, 비운 수수료·세금은 0). */
     fun applyTo(record: Record): Record =
         if (breakdown) {
-            record.copy(fee = fee ?: 0.0, tax = tax ?: 0.0, cost = effectiveTotal)
+            record.copy(fee = fee ?: 0.0, tax = tax ?: 0.0, cost = effectiveTotal, costConfirmed = true)
         } else {
-            record.copy(fee = 0.0, tax = 0.0, cost = total ?: 0.0)
+            record.copy(fee = 0.0, tax = 0.0, cost = total ?: 0.0, costConfirmed = total != null)
         }
 
     companion object {
-        /** 수정할 기록 → 입력값: 수수료나 세금이 있으면 나눠서, 아니면 제비용합으로. */
+        /**
+         * 수정할 기록 → 입력값: 수수료나 세금이 있으면 나눠서 (다른 한 칸은 0), 아니면 제비용합으로.
+         * 제비용합이 0이어도 확정한 기록이면 0으로 보여준다.
+         */
         fun of(record: Record?): CostInput = when {
             record == null -> CostInput(null, null, null)
-            record.fee != 0.0 || record.tax != 0.0 ->
-                CostInput(null, record.fee.takeIf { it != 0.0 }, record.tax.takeIf { it != 0.0 })
+            record.fee != 0.0 || record.tax != 0.0 -> CostInput(null, record.fee, record.tax)
+            record.costConfirmed -> CostInput(record.cost ?: 0.0, null, null)
             else -> CostInput(record.cost?.takeIf { it != 0.0 }, null, null)
         }
+    }
+}
+
+/**
+ * 매수·매도의 수량·단가·체결금액·정산금액 입력 (v2.21, docs/FEATURES.md 1-2, 웹 recordForm 과 같음). 빈 칸은 null.
+ * 체결금액을 쓰면 단가 = 체결금액 ÷ 수량 (단가 칸 잠김), 체결금액과 정산금액을 함께 쓰면 제비용합을 그 차이로 계산 (제비용합 칸 잠김).
+ */
+data class TradeInput(
+    val sell: Boolean,
+    val quantity: Double?,
+    val price: Double?,
+    val tradeAmount: Double?,
+    val settleAmount: Double?,
+    val cost: CostInput,
+) {
+    /** 단가 칸을 잠글지 (체결금액으로 계산) */
+    val priceLocked: Boolean get() = tradeAmount != null
+
+    /** 저장할 단가 (체결금액이 있으면 체결금액 ÷ 수량, 수량이 없으면 null) */
+    val effectivePrice: Double?
+        get() = if (tradeAmount != null) quantity?.takeIf { it > 0 }?.let { tradeAmount / it } else price
+
+    /** 정산금액으로 구한 제비용합 (체결금액·정산금액이 모두 있을 때만) */
+    val settledCost: Double?
+        get() {
+            if (tradeAmount == null || settleAmount == null) return null
+            val diff = if (sell) tradeAmount - settleAmount else settleAmount - tradeAmount
+            return Math.round(diff * 1e6) / 1e6
+        }
+
+    /** 제비용합 칸을 잠글지 (정산금액으로 계산하거나, 수수료·세금으로 계산) */
+    val costTotalLocked: Boolean get() = settledCost != null || cost.totalLocked
+
+    /** 수수료·세금 칸을 잠글지 (제비용합만 직접 쓰는 중) */
+    val costPartsLocked: Boolean get() = settledCost == null && cost.partsLocked
+
+    /** 계산에 쓰는 제비용합 */
+    val effectiveCost: Double get() = settledCost ?: cost.effectiveTotal
+
+    /** 문제가 있으면 안내 문구 (수량·단가·체결금액·정산금액만, 종목·매도 수량 검사는 따로). */
+    fun problem(): String? {
+        val settled = settledCost
+        return when {
+            quantity == null || quantity <= 0 -> "수량을 입력하세요."
+            tradeAmount != null && tradeAmount <= 0 -> "체결금액은 0보다 커야 합니다."
+            effectivePrice == null || effectivePrice!! < 0 -> "단가를 입력하세요."
+            settleAmount != null && settleAmount < 0 -> "정산금액은 0보다 작을 수 없습니다."
+            settleAmount != null && tradeAmount == null -> "정산금액으로 제비용을 계산하려면 체결금액도 입력하세요."
+            settled != null && settled < 0 ->
+                if (sell) "매도 정산금액이 체결금액보다 큽니다." else "매수 정산금액이 체결금액보다 작습니다."
+            settled != null && cost.breakdown && Math.abs(cost.effectiveTotal - settled) > 0.005 ->
+                "수수료 + 세금이 정산금액으로 계산한 제비용합과 다릅니다."
+            else -> null
+        }
+    }
+
+    /** 기록에 넣는다: 수량·단가·제비용(수수료·세금·제비용합)·체결금액·정산금액. */
+    fun applyTo(record: Record): Record {
+        val settled = settledCost
+        val withCost = when {
+            settled == null -> cost.applyTo(record)
+            cost.breakdown -> record.copy(fee = cost.fee ?: 0.0, tax = cost.tax ?: 0.0, cost = settled, costConfirmed = true)
+            else -> record.copy(fee = 0.0, tax = 0.0, cost = settled, costConfirmed = true)
+        }
+        return withCost.copy(
+            quantity = quantity ?: 0.0,
+            price = effectivePrice ?: 0.0,
+            tradeAmount = tradeAmount,
+            settleAmount = settleAmount,
+        )
     }
 }
 

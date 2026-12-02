@@ -79,6 +79,12 @@ export interface Record {
   externalId: string | null;
   memo: string;
   createdAt: number;
+  /** 매수·매도의 체결금액 (종목 통화, v2.21). 쓰면 단가 = 체결금액 ÷ 수량. 없으면 undefined/null. */
+  tradeAmount?: number | null;
+  /** 매수·매도의 정산금액 (종목 통화, v2.21). 체결금액과 함께 쓰면 제비용합을 이것으로 계산. */
+  settleAmount?: number | null;
+  /** 제비용을 0 포함해 직접 쓴 기록인지 (v2.21, 참일 때만 저장). */
+  costConfirmed?: boolean;
 }
 
 export interface SavingsSubAccount {
@@ -218,6 +224,14 @@ export const ACCOUNT_KIND_SHORT: { [K in AccountKind]: string } = {
 };
 /** 계산에 쓰는 제비용합 (core Record.totalCost 와 같음). */
 export const totalCost = (r: Pick<Record, 'cost' | 'fee' | 'tax'>): number => r.cost ?? r.fee + r.tax;
+
+/**
+ * 정산 정보를 채워야 하는 임시 매매 기록인지 (v2.21, core Record.needsSettlement 와 같음): 직접 입력한 매수·매도 중
+ * 정산금액이 없고, 제비용을 확정하지 않았고, 제비용합이 0인 것. 한투에서 불러온 기록·초기 보유분은 뺀다.
+ */
+export const needsSettlement = (r: Record): boolean =>
+  (r.type === 'BUY' || r.type === 'SELL') && r.externalId === null && !r.initial &&
+  (r.settleAmount ?? null) === null && !r.costConfirmed && totalCost(r) === 0;
 
 export const ASSET_TYPE_LABEL: { [K in AssetType]: string } = { STOCK: '주식', ETF: 'ETF', FUND: '펀드', BOND: '채권', GOLD: '금현물' };
 /** KRX 금 99.99 1kg 종목코드. */

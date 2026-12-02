@@ -219,6 +219,8 @@ private fun AccountDetailContent(
     // 계산 순서상 보유 수량이 모자라 계산되지 않는 매도 (이 계좌)
     val shorts = remember(allRecords, accountId) { PortfolioCalculator.shortSells(allRecords).filter { it.record.accountId == accountId } }
     val shortIds = shorts.map { it.record.id }.toSet()
+    // 정산 전 매매 (v2.21): 제비용 없이 임시로 넣은 직접 입력 매수·매도
+    val unsettled = remember(allRecords) { allRecords.filter { it.needsSettlement }.sortedWith(compareBy({ it.date }, { it.createdAt })) }
     // 기록 유형 필터 (기본은 전부 보임)
     // 예수금 기록 숨기기 토글 = 뺀 유형에 예수금 (켜면 칩에서도 뺀다)
     val cashCount = remember(allRecords) { allRecords.count { it.type == RecordType.CASH_BALANCE } }
@@ -325,6 +327,9 @@ private fun AccountDetailContent(
 
         if (shorts.isNotEmpty()) {
             item { ShortSellsCard(shorts, data, onOpenRecord) }
+        }
+        if (unsettled.isNotEmpty()) {
+            item { UnsettledCard(unsettled, data, onOpenRecord) }
         }
         item {
             Text(

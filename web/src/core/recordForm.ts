@@ -20,6 +20,9 @@ export interface RecordInput {
   holdingId: string | null;
   quantity: number | null;
   price: number | null;
+  /** 체결금액·정산금액 (v2.21, 선택) */
+  tradeAmount: number | null;
+  settleAmount: number | null;
   cost: CostInput;
   memo: string;
 }
@@ -42,11 +45,85 @@ export const costPartsLocked = (c: CostInput): boolean => !costBreakdown(c) && c
 /** 제비용합 */
 export const effectiveCost = (c: CostInput): number => (costBreakdown(c) ? (c.fee ?? 0) + (c.tax ?? 0) : c.total ?? 0);
 
-/** 수정할 기록 → 제비용 입력: 수수료나 세금이 있으면 나눠서, 아니면 제비용합으로. */
-export function costInputOf(r: Pick<Record, 'fee' | 'tax' | 'cost'> | null): CostInput {
+/** 0 포함 한 칸이라도 썼는지 (= 제비용 확정, v2.21) */
+export const costEntered = (c: CostInput): boolean => c.total !== null || c.fee !== null || c.tax !== null;
+
+/**
+ * 수정할 기록 → 제비용 입력: 수수료나 세금이 있으면 나눠서 (다른 한 칸은 0), 아니면 제비용합으로.
+ * 제비용합이 0이어도 확정한 기록이면 0으로 보여준다.
+ */
+export function costInputOf(r: Pick<Record, 'fee' | 'tax' | 'cost' | 'costConfirmed'> | null): CostInput {
   if (!r) return NO_COST;
-  if (r.fee !== 0 || r.tax !== 0) return { total: null, fee: r.fee !== 0 ? r.fee : null, tax: r.tax !== 0 ? r.tax : null };
+  if (r.fee !== 0 || r.tax !== 0) return { total: null, fee: r.fee, tax: r.tax };
+  if (r.costConfirmed) return { total: r.cost ?? 0, fee: null, tax: null };
   return { total: r.cost !== null && r.cost !== 0 ? r.cost : null, fee: null, tax: null };
+}
+
+/** 체결금액·정산금액을 포함한 매수·매도 입력 (core TradeInput 과 같음, v2.21). */
+export interface TradeInput {
+  sell: boolean;
+  quantity: number | null;
+  price: number | null;
+  tradeAmount: number | null;
+  settleAmount: number | null;
+  cost: CostInput;
+}
+
+export const tradeOf = (input: RecordInput): TradeInput => ({
+  sell: input.type === 'SELL', quantity: input.quantity, price: input.price, tradeAmount: input.tradeAmount, settleAmount: input.settleAmount, cost: input.cost,
+});
+/** 단가 칸을 잠글지 (체결금액으로 계산) */
+export const tradePriceLocked = (t: TradeInput): boolean => t.tradeAmount !== null;
+/** 저장할 단가 (체결금액이 있으면 체결금액 ÷ 수량, 수량이 없으면 null) */
+export function tradePrice(t: TradeInput): number | null {
+  if (t.tradeAmount === null) return t.price;
+  return t.quantity !== null && t.quantity > 0 ? t.tradeAmount / t.quantity : null;
+}
+/** 정산금액으로 구한 제비용합 (체결금액·정산금액이 모두 있을 때만) */
+export function settledCost(t: TradeInput): number | null {
+  if (t.tradeAmount === null || t.settleAmount === null) return null;
+  const diff = t.sell ? t.tradeAmount - t.settleAmount : t.settleAmount - t.tradeAmount;
+  return Math.round(diff * 1e6) / 1e6;
+}
+/** 제비용합 칸을 잠글지 (정산금액 또는 수수료·세금으로 계산) */
+export const tradeCostTotalLocked = (t: TradeInput): boolean => settledCost(t) !== null || costBreakdown(t.cost);
+/** 수수료·세금 칸을 잠글지 (제비용합만 직접 쓰는 중) */
+export const tradeCostPartsLocked = (t: TradeInput): boolean => settledCost(t) === null && costPartsLocked(t.cost);
+/** 계산에 쓰는 제비용합 */
+export const tradeCost = (t: TradeInput): number => settledCost(t) ?? effectiveCost(t.cost);
+
+/** 수량·단가·체결금액·정산금액 문제 (종목·매도 수량 검사는 따로). */
+export function tradeProblem(t: TradeInput): string | null {
+  const price = tradePrice(t);
+  const settled = settledCost(t);
+  if (t.quantity === null || t.quantity <= 0) return '수량을 입력하세요.';
+  if (t.tradeAmount !== null && t.tradeAmount <= 0) return '체결금액은 0보다 커야 합니다.';
+  if (price === null || price < 0) return '단가를 입력하세요.';
+  if (t.settleAmount !== null && t.settleAmount < 0) return '정산금액은 0보다 작을 수 없습니다.';
+  if (t.settleAmount !== null && t.tradeAmount === null) return '정산금액으로 제비용을 계산하려면 체결금액도 입력하세요.';
+  if (settled !== null && settled < 0) return t.sell ? '매도 정산금액이 체결금액보다 큽니다.' : '매수 정산금액이 체결금액보다 작습니다.';
+  if (settled !== null && costBreakdown(t.cost) && Math.abs(effectiveCost(t.cost) - settled) > 0.005) return '수수료 + 세금이 정산금액으로 계산한 제비용합과 다릅니다.';
+  return null;
+}
+
+/** 매수·매도 입력을 기록 필드로: 수량·단가·제비용(수수료·세금·제비용합·확정)·체결금액·정산금액. */
+export function tradeFields(t: TradeInput): Pick<Record, 'quantity' | 'price' | 'fee' | 'tax' | 'cost' | 'tradeAmount' | 'settleAmount' | 'costConfirmed'> {
+  const c = t.cost;
+  const settled = settledCost(t);
+  const breakdown = costBreakdown(c);
+  const costs =
+    settled !== null
+      ? { fee: breakdown ? c.fee ?? 0 : 0, tax: breakdown ? c.tax ?? 0 : 0, cost: settled, costConfirmed: true }
+      : breakdown
+        ? { fee: c.fee ?? 0, tax: c.tax ?? 0, cost: effectiveCost(c), costConfirmed: true }
+        : { fee: 0, tax: 0, cost: c.total ?? 0, costConfirmed: c.total !== null };
+  return {
+    quantity: t.quantity ?? 0,
+    price: tradePrice(t) ?? 0,
+    ...costs,
+    ...(t.tradeAmount !== null ? { tradeAmount: t.tradeAmount } : {}),
+    ...(t.settleAmount !== null ? { settleAmount: t.settleAmount } : {}),
+  } as Pick<Record, 'quantity' | 'price' | 'fee' | 'tax' | 'cost' | 'tradeAmount' | 'settleAmount' | 'costConfirmed'>;
 }
 
 /** 문제가 있으면 안내 문구, 없으면 null. */
@@ -57,7 +134,7 @@ export function recordProblem(
   editingId: string | null,
   noHolding: string | null = null,
 ): string | null {
-  const { type, amount, krw, rate, quantity, price } = input;
+  const { type, amount, krw, rate, quantity } = input;
   const missing = () => noHolding ?? (holdings.length === 0 ? '먼저 계좌 화면에서 종목을 추가하세요.' : '종목을 고르세요.');
   const holding = holdings.find((h) => h.id === input.holdingId);
   switch (type) {
@@ -75,8 +152,8 @@ export function recordProblem(
     case 'BUY':
     case 'SELL': {
       if (!holding) return missing();
-      if (quantity === null || quantity <= 0) return '수량을 입력하세요.';
-      if (price === null || price < 0) return '단가를 입력하세요.';
+      const tp = tradeProblem(tradeOf(input));
+      if (tp !== null || quantity === null) return tp ?? '수량을 입력하세요.';
       if (type === 'SELL') {
         // 계산 순서상 이 매도 시점의 보유 수량 (새 기록은 그날 맨 뒤, 수정이면 원래 자리)
         const original = editingId === null ? null : allRecords.find((r) => r.id === editingId) ?? null;
@@ -135,12 +212,8 @@ export function buildRecord(input: RecordInput, accountId: string, base: Record 
       return { ...common, currency: input.currency, amount, krwAmount: input.krw ?? 0 };
     case 'BUY':
     case 'SELL':
-    {
-      // 수수료·세금·제비용합을 모두 저장한다
-      const c = input.cost;
-      const costs = costBreakdown(c) ? { fee: c.fee ?? 0, tax: c.tax ?? 0, cost: effectiveCost(c) } : { fee: 0, tax: 0, cost: c.total ?? 0 };
-      return { ...common, holdingId: input.holdingId, quantity: input.quantity ?? 0, price: input.price ?? 0, ...costs };
-    }
+      // 수수료·세금·제비용합·체결금액·정산금액을 모두 저장한다
+      return { ...common, holdingId: input.holdingId, ...tradeFields(tradeOf(input)) };
     case 'DIVIDEND':
       return { ...common, holdingId: input.holdingId, amount };
     case 'CASH_ADJUST':
@@ -163,6 +236,8 @@ export function inputFromRecord(r: Record, fallbackRate: number | null): RecordI
     holdingId: r.holdingId,
     quantity: r.quantity === 0 ? null : r.quantity,
     price: r.price === 0 && r.type !== 'BUY' && r.type !== 'SELL' ? null : r.price,
+    tradeAmount: r.tradeAmount ?? null,
+    settleAmount: r.settleAmount ?? null,
     cost: costInputOf(r),
     memo: r.memo,
   };

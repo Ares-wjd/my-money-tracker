@@ -45,6 +45,10 @@ export function recordDoc(r: Record) {
     externalId: r.externalId,
     memo: r.memo,
     createdAt: createdAt(r.createdAt),
+    // 체결금액·정산금액 (v2.21): 쓴 기록만, 제비용 확정은 참일 때만 (폰과 같음)
+    ...(r.tradeAmount != null ? { tradeAmount: r.tradeAmount } : {}),
+    ...(r.settleAmount != null ? { settleAmount: r.settleAmount } : {}),
+    ...(r.costConfirmed ? { costConfirmed: true } : {}),
   };
 }
 

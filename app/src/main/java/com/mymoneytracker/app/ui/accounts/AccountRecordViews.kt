@@ -26,6 +26,7 @@ import com.mymoneytracker.app.ui.records.recordAmountText
 import com.mymoneytracker.app.ui.records.recordDetailText
 import com.mymoneytracker.app.ui.records.recordTitle
 import com.mymoneytracker.core.MoneyFormat
+import com.mymoneytracker.app.ui.theme.LocalMoneyColors
 import com.mymoneytracker.core.model.Record
 import com.mymoneytracker.core.model.RecordType
 import com.mymoneytracker.core.portfolio.RecordFilter
@@ -92,6 +93,14 @@ internal fun RecordListCard(
                     "⚠ 보유 수량 부족 · 계산 안 됨",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(bottom = 6.dp),
+                )
+            }
+            if (record.needsSettlement) {
+                Text(
+                    "정산 전 · 체결·정산금액 입력 필요",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = LocalMoneyColors.current.gold,
                     modifier = Modifier.padding(bottom = 6.dp),
                 )
             }

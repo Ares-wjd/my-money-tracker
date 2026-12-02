@@ -78,3 +78,11 @@ fun shortSellLabel(s: PortfolioCalculator.ShortSell, holding: Holding?): String 
     return "${d.monthValue}.${d.dayOfMonth} ${holding?.name ?: "종목"} 매도 ${MoneyFormat.decimal(s.record.quantity)}$unit " +
         "(그 시점 보유 ${MoneyFormat.decimal(s.held)}$unit)"
 }
+
+/** 정산 전 매매 기록 한 줄 (v2.21): "12.2 KODEX 200 매수 10주". */
+fun unsettledLabel(record: Record, holding: Holding?): String {
+    val unit = holding?.assetType?.unit ?: "주"
+    val d = record.date
+    val side = if (record.type == RecordType.SELL) "매도" else "매수"
+    return "${d.monthValue}.${d.dayOfMonth} ${holding?.name ?: "종목"} $side ${MoneyFormat.decimal(record.quantity)}$unit"
+}

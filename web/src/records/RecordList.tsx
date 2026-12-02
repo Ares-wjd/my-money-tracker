@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { formatDate } from '../core/dates';
 import { won } from '../core/format';
 import { useAppData } from '../data/DataContext';
-import type { Record, RecordType } from '../model';
+import { needsSettlement, type Record, type RecordType } from '../model';
 import { recordAmountText, recordDetailText, recordTitle } from './recordText';
 
 /** 기록 한 줄 (누르면 수정 창). cumulative 는 입출금·이체 기록의 누적 투자금. */
@@ -14,6 +14,7 @@ export function RecordRow({ record, accountId, onClick, cumulative, short = fals
         <span className="list-title">{recordTitle(record, data.lookup, accountId)}</span>
         <span className="list-sub">{[formatDate(record.date), recordDetailText(record, data.lookup)].filter(Boolean).join(' · ')}</span>
         {short && <span className="list-sub short-sell-tag">⚠ 보유 수량 부족 · 계산 안 됨</span>}
+        {needsSettlement(record) && <span className="list-sub unsettled-tag">정산 전 · 체결·정산금액 입력 필요</span>}
       </span>
       <span className="list-end">
         <span className="list-value">{recordAmountText(record, data.lookup, accountId)}</span>

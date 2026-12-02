@@ -27,6 +27,7 @@ import com.mymoneytracker.app.ui.common.WarningText
 import com.mymoneytracker.app.ui.common.formatDate
 import com.mymoneytracker.app.ui.common.profitColor
 import com.mymoneytracker.app.ui.records.shortSellLabel
+import com.mymoneytracker.app.ui.records.unsettledLabel
 import com.mymoneytracker.core.MoneyFormat
 import com.mymoneytracker.core.model.Currency
 import com.mymoneytracker.core.model.Record
@@ -172,6 +173,28 @@ internal fun ShortSellsCard(shorts: List<PortfolioCalculator.ShortSell>, data: P
         shorts.forEach { s ->
             TextButton(onClick = { onOpenRecord(s.record.id) }, contentPadding = PaddingValues(0.dp)) {
                 Text(shortSellLabel(s, data.holdings.firstOrNull { it.id == s.record.holdingId }))
+            }
+        }
+    }
+}
+
+/** 정산 정보(체결금액·정산금액)를 채워야 하는 임시 매매 기록 (v2.21, 누르면 그 기록). */
+@Composable
+internal fun UnsettledCard(records: List<Record>, data: PortfolioData, onOpenRecord: (String) -> Unit) {
+    SectionCard(Modifier.padding(top = 12.dp)) {
+        Text(
+            "정산 전 매매 ${records.size}건",
+            style = MaterialTheme.typography.titleSmall,
+            color = LocalMoneyColors.current.gold,
+        )
+        Text(
+            "제비용 없이 임시로 넣은 매수·매도입니다. 증권사 체결 내역을 보고 체결금액·정산금액을 채우세요. 누르면 그 기록을 엽니다.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        records.forEach { r ->
+            TextButton(onClick = { onOpenRecord(r.id) }, contentPadding = PaddingValues(0.dp)) {
+                Text(unsettledLabel(r, data.holdings.firstOrNull { it.id == r.holdingId }))
             }
         }
     }

@@ -94,6 +94,10 @@ export function toRecord(id: string, d: Data): Record | null {
     externalId: str(d.externalId),
     memo: str(d.memo) ?? '',
     createdAt: num(d.createdAt) ?? 0,
+    // 체결금액·정산금액·제비용 확정 (v2.21): 있는 기록만
+    ...(num(d.tradeAmount) !== null ? { tradeAmount: num(d.tradeAmount) } : {}),
+    ...(num(d.settleAmount) !== null ? { settleAmount: num(d.settleAmount) } : {}),
+    ...(d.costConfirmed === true ? { costConfirmed: true } : {}),
   };
 }
 

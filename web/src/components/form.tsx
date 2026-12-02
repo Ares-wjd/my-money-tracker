@@ -153,6 +153,12 @@ export function Choice<T extends string>(props: { label: string; options: readon
 }
 
 /** 숫자 → 입력칸 문자열 (불필요한 0 없이, 쉼표 없이). */
+/** 입력 칸 글자 (0도 "0"으로 보여줌, 없으면 빈칸): 0을 "확정한 0"으로 쓰는 제비용 칸용 (v2.21). */
+export function numberTextWithZero(value: number | null | undefined, digits = 6): string {
+  if (value === null || value === undefined) return '';
+  return String(Number(value.toFixed(digits)));
+}
+
 export function numberText(value: number | null | undefined, digits = 6): string {
   if (value === null || value === undefined || value === 0) return '';
   return String(Number(value.toFixed(digits)));
