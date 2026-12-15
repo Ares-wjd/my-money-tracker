@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { CHART_INTERVAL_LABEL, CHART_RANGES, CHART_RANGE_LABEL, fitInterval, pointDates, rangeIntervals, rangeStart, series, type ChartInterval, type ChartPoint, type ChartRange } from '../core/chart';
+import { CHART_INTERVAL_LABEL, CHART_RANGES, CHART_RANGE_LABEL, fitInterval, pointDates, rangeIntervals, rangeStart, series, valueDots, type ChartInterval, type ChartPoint, type ChartRange } from '../core/chart';
 import { assembleChart, firstDates } from '../core/chartStore';
 import { formatDate, formatShortDate, today as todayOf } from '../core/dates';
 import { shortWon, signedWon, won } from '../core/format';
@@ -238,6 +238,8 @@ export function AssetChart({ data }: { data: AppData }) {
                 {points.length > 1 && <path d={path((p) => p.investedKrw)} className="line-invested" fill="none" />}
                 {points.length > 1 && lines.map((l) => <path key={l.index} d={benchPath(l.values)} className={`line-${l.index}`} fill="none" />)}
                 {points.length > 1 && <path d={path((p) => p.valueKrw)} className="line-value" fill="none" />}
+                {/* 올해 + 1달, 전체 + 1년이면 평가금 점마다 동그란 점 (v2.22) */}
+                {points.length > 1 && valueDots(range, interval) && points.map((p, i) => <circle key={p.date} cx={x(i)} cy={y(p.valueKrw)} r={3.5} className="point-value" />)}
                 <line x1={x(index)} x2={x(index)} y1={PAD.top} y2={PAD.top + plotH} className="crosshair" />
                 <circle cx={x(index)} cy={y(point.investedKrw)} r={4} className="dot-invested" />
                 {lines.map((l) => (l.values[index] === null ? null : <circle key={l.index} cx={x(index)} cy={y(l.values[index]!)} r={4} className={`dot-${l.index}`} />))}

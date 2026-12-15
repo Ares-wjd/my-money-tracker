@@ -1,6 +1,6 @@
 // core ChartCalculatorTest 와 같은 케이스.
 import { describe, expect, it } from 'vitest';
-import { fitInterval, pointDates, rangeStart, series } from './chart';
+import { fitInterval, pointDates, rangeStart, series, valueDots } from './chart';
 import { rateShort } from './format';
 import { plusDays } from './dates';
 import { account, holding, record } from './testData';
@@ -46,6 +46,9 @@ describe('자산 추이 (ChartCalculatorTest)', () => {
 describe('자산 추이 기간 (ChartRangeTest)', () => {
   it('시작일·보기 단위', () => {
     const today = '2026-11-20';
+    // 평가금 점 (v2.22): 올해 + 1달, 전체 + 1년일 때만
+    expect([valueDots('THIS_YEAR', 'MONTH'), valueDots('ALL', 'YEAR'), valueDots('ALL', 'MONTH'), valueDots('YEAR_1', 'MONTH'), valueDots('THIS_YEAR', 'DAY_1')])
+      .toEqual([true, true, false, false, false]);
     expect(rangeStart('ALL', today)).toBeNull();
     expect(rangeStart('YEARS_5', today)).toBe('2021-11-20');
     expect(rangeStart('YEAR_1', today)).toBe('2025-11-20');

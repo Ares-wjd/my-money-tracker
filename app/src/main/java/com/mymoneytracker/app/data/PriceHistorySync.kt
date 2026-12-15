@@ -11,6 +11,7 @@ import com.mymoneytracker.core.model.Market
 import com.mymoneytracker.core.portfolio.BenchmarkIndex
 import kotlinx.coroutines.delay
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 /**
  * 종목의 과거 일별 종가를 받아 marketData 의 price_{키} 문서(closes, historyFrom·historyTo)에 저장한다.
@@ -24,9 +25,17 @@ class PriceHistorySync(
     /** 종목 키 → 이미 받은 기간 (historyFrom, historyTo). */
     private val docMeta = mutableMapOf<String, Pair<LocalDate?, LocalDate?>>()
 
-    /** Firestore 에서 읽은 시세 문서의 받은 기간을 기억한다. */
+    /** 지수 키 → 받은 기간 안에서 종가가 비어 있는 구간 (v2.22, 예전 방식으로 받아 중간이 빈 곳). */
+    private val indexGaps = mutableMapOf<String, List<Pair<LocalDate, LocalDate>>>()
+
+    /** Firestore 에서 읽은 시세 문서의 받은 기간을 기억한다. 지수는 종가가 빈 구간도 찾아 둔다. */
     fun read(key: String, doc: DocumentSnapshot) {
         docMeta[key] = doc.getString("historyFrom")?.let(::parseDate) to doc.getString("historyTo")?.let(::parseDate)
+        if (BenchmarkIndex.entries.any { it.key == key }) {
+            val dates = (doc.get("closes") as? Map<*, *>).orEmpty().keys.mapNotNull { (it as? String)?.let(::parseDate) }.sorted()
+            indexGaps[key] = dates.zipWithNext().filter { (a, b) -> ChronoUnit.DAYS.between(a, b) > MAX_CLOSED_DAYS }
+                .map { (a, b) -> a.plusDays(1) to b.minusDays(1) }
+        }
     }
 
     /**
@@ -128,19 +137,23 @@ class PriceHistorySync(
             } else {
                 if (from.isBefore(coveredFrom)) missing += from to coveredFrom.minusDays(1)
                 if (yesterday.isAfter(coveredTo)) missing += coveredTo to yesterday
+                // 받은 기간 안인데 종가가 빈 구간 (예전에 130일씩 끊어 받아 앞쪽이 빠진 곳, v2.22)
+                missing += indexGaps[key].orEmpty()
             }
             delay(HISTORY_GAP_MS)
             try {
                 val closes = mutableMapOf<String, Double>()
                 for ((rangeFrom, rangeTo) in missing) {
-                    var chunkEnd = rangeTo
-                    while (!chunkEnd.isBefore(rangeFrom)) {
-                        val chunkStart = maxOf(rangeFrom, chunkEnd.minusDays(130)) // 한 번에 최대 100 영업일
-                        kis.indexDaily(index, chunkStart, chunkEnd).closes
-                            .filter { !it.date.isAfter(yesterday) }
-                            .forEach { closes[it.date.toString()] = it.close }
-                        chunkEnd = chunkStart.minusDays(1)
+                    // 한 번에 받는 건수가 정해져 있어 (요청 기간보다 적을 수 있음) 받은 가장 앞 날짜 전날까지로 이어서 받는다 (v2.22)
+                    var cursor = rangeTo
+                    var guard = 0
+                    while (!cursor.isBefore(rangeFrom) && guard++ < 200) {
+                        val rows = kis.indexDaily(index, rangeFrom, cursor).closes
+                            .filter { !it.date.isBefore(rangeFrom) && !it.date.isAfter(cursor) }
+                        rows.filter { !it.date.isAfter(yesterday) }.forEach { closes[it.date.toString()] = it.close }
                         delay(HISTORY_GAP_MS)
+                        if (rows.isEmpty()) break
+                        cursor = rows.minOf { it.date }.minusDays(1)
                     }
                 }
                 val recent = kis.indexDaily(index, today.minusDays(10), today)
@@ -155,6 +168,8 @@ class PriceHistorySync(
                 }
                 col.document(PRICE_PREFIX + key).set(fields, SetOptions.merge())
                 docMeta[key] = newFrom to newTo
+                // 다시 받아도 비는 구간 (긴 휴장 등)은 같은 실행에서 또 받지 않는다. 다음 읽기 때 다시 찾는다.
+                indexGaps[key] = emptyList()
             } catch (e: ApiException) {
                 errors += if (e.message == KisClient.RATE_LIMIT_MESSAGE) KisClient.RATE_LIMIT_MESSAGE else "${index.label} 지수: ${e.message}"
             } catch (e: Exception) {
@@ -166,5 +181,8 @@ class PriceHistorySync(
 
     private companion object {
         const val HISTORY_GAP_MS = 500L
+
+        /** 지수 종가 사이가 이 일수보다 벌어지면 (휴장으로는 생기지 않는 길이) 빈 구간으로 보고 다시 받는다 (v2.22). */
+        const val MAX_CLOSED_DAYS = 10L
     }
 }

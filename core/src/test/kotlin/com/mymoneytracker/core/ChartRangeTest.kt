@@ -3,7 +3,9 @@ package com.mymoneytracker.core
 import com.mymoneytracker.core.chart.ChartInterval
 import com.mymoneytracker.core.chart.ChartRange
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 
@@ -33,5 +35,15 @@ class ChartRangeTest {
         assertEquals("▼100%", MoneyFormat.rateShort(-1.0))
         assertEquals("0%", MoneyFormat.rateShort(0.0001))
         assertEquals("-", MoneyFormat.rateShort(null))
+    }
+
+    @Test
+    fun valueDotsOnlyThisYearMonthlyAndAllYearly() {
+        // 평가금 점 (v2.22): 올해 + 1달, 전체 + 1년일 때만
+        assertTrue(ChartRange.THIS_YEAR.valueDots(ChartInterval.MONTH))
+        assertTrue(ChartRange.ALL.valueDots(ChartInterval.YEAR))
+        assertFalse(ChartRange.ALL.valueDots(ChartInterval.MONTH))
+        assertFalse(ChartRange.YEAR_1.valueDots(ChartInterval.MONTH))
+        assertFalse(ChartRange.THIS_YEAR.valueDots(ChartInterval.DAY_1))
     }
 }

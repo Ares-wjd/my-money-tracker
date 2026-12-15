@@ -35,6 +35,10 @@ enum class ChartRange(val label: String) {
     THIS_MONTH("이번 달"),
     ;
 
+    /** 평가금 선의 점마다 동그란 점을 찍을지 (v2.22): 올해 + 1달, 전체 + 1년일 때만. */
+    fun valueDots(interval: ChartInterval): Boolean =
+        (this == THIS_YEAR && interval == ChartInterval.MONTH) || (this == ALL && interval == ChartInterval.YEAR)
+
     /** 기간 시작일 (전체는 null = 첫 기록일부터). */
     fun start(today: LocalDate): LocalDate? = when (this) {
         ALL -> null

@@ -89,11 +89,11 @@ fun AssetChartCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
-            LineChart(state.points, benchmarks)
+            LineChart(state.points, benchmarks, valueDots = state.selection.range.valueDots(state.selection.interval))
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Legend(chartValueColor(), dashed = false, label = "평가금")
-            Legend(chartInvestedColor(), dashed = true, label = "투자금")
+            Legend(chartInvestedColor(), dashed = false, label = "투자금")
             if (state.loading || state.computing) {
                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                 Text(
@@ -137,7 +137,7 @@ private fun Legend(color: Color, dashed: Boolean, label: String) {
 }
 
 @Composable
-private fun LineChart(points: List<ChartPoint>, benchmarks: List<BenchmarkLine> = emptyList()) {
+private fun LineChart(points: List<ChartPoint>, benchmarks: List<BenchmarkLine> = emptyList(), valueDots: Boolean = false) {
     var selected by remember(points) { mutableStateOf(points.lastIndex) }
     val valueColor = chartValueColor()
     val investedColor = chartInvestedColor()
@@ -213,7 +213,8 @@ private fun LineChart(points: List<ChartPoint>, benchmarks: List<BenchmarkLine> 
             drawPath(
                 investedPath,
                 investedColor,
-                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx()))),
+                // 투자금은 금색 실선 (v2.22, 지수 점선과 헷갈리지 않게 평가금보다 가늘게)
+                style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
             )
             benchmarks.forEachIndexed { k, b ->
                 val path = Path()
@@ -238,6 +239,10 @@ private fun LineChart(points: List<ChartPoint>, benchmarks: List<BenchmarkLine> 
                 points.forEachIndexed { i, p -> if (i == 0) moveTo(x(i), y(p.valueKrw)) else lineTo(x(i), y(p.valueKrw)) }
             }
             drawPath(valuePath, valueColor, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            // 올해 + 1달, 전체 + 1년이면 평가금 점마다 동그란 점 (v2.22)
+            if (valueDots) {
+                points.forEachIndexed { i, p -> drawCircle(valueColor, radius = 3.5.dp.toPx(), center = Offset(x(i), y(p.valueKrw))) }
+            }
 
             val si = selected.coerceIn(0, points.lastIndex)
             drawLine(markerColor.copy(alpha = 0.4f), Offset(x(si), chartTop), Offset(x(si), chartTop + h), strokeWidth = 2f)

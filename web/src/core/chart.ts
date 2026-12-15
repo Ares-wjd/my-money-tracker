@@ -26,6 +26,10 @@ const RANGE_INTERVALS: { [K in ChartRange]: readonly ChartInterval[] } = {
 export const rangeIntervals = (range: ChartRange): readonly ChartInterval[] => RANGE_INTERVALS[range];
 
 /** 기간 시작일 (전체는 null = 첫 기록일부터). */
+/** 평가금 선의 점마다 동그란 점을 찍을지 (v2.22, core ChartRange.valueDots 와 같음): 올해 + 1달, 전체 + 1년일 때만. */
+export const valueDots = (range: ChartRange, interval: ChartInterval): boolean =>
+  (range === 'THIS_YEAR' && interval === 'MONTH') || (range === 'ALL' && interval === 'YEAR');
+
 export function rangeStart(range: ChartRange, today: string): string | null {
   switch (range) {
     case 'ALL':
