@@ -20,7 +20,7 @@ import {
   type SavingsGoalGroup,
   type SavingsSubAccount,
 } from '../model';
-import type { AllocationTarget, ToleranceRule } from '../core/allocation';
+import type { AllocationGroup, AllocationTarget, GroupMode, ToleranceRule } from '../core/allocation';
 import type { DayValue, StoredChart } from '../core/chartStore';
 
 type Data = { [key: string]: unknown };
@@ -305,7 +305,23 @@ export function toAllocationTarget(id: string, d: Data): AllocationTarget | null
     units: numberMap(d.units),
     prices: numberMap(d.prices),
     noBuy: Array.isArray(d.noBuy) ? d.noBuy.filter((x): x is string => typeof x === 'string') : [],
+    ...(d.groups && typeof d.groups === 'object' && !Array.isArray(d.groups) ? { groups: toGroups(d.groups as Data) } : {}),
   };
+}
+
+/** 자산군 (v2.23, 폰과 같음): { id: { name, members, ratios, buyMode, buyOrder, sellMode, sellOrder } } → id 순. */
+function toGroups(d: Data): AllocationGroup[] {
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  const mode = (v: unknown): GroupMode => (v === 'RATIO' ? 'RATIO' : 'PRIORITY');
+  return Object.entries(d)
+    .flatMap(([id, v]) => {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return [];
+      const g = v as Data;
+      const name = str(g.name);
+      if (name === null) return [];
+      return [{ id, name, members: strings(g.members), ratios: numberMap(g.ratios), buyMode: mode(g.buyMode), buyOrder: strings(g.buyOrder), sellMode: mode(g.sellMode), sellOrder: strings(g.sellOrder) }];
+    })
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 /** chartDaily/{계좌id} 문서 → 저장된 그래프 일별 값 (형식이 틀리면 null → 다시 계산). */

@@ -116,6 +116,10 @@ export function allocationTargetDoc(t: AllocationTarget) {
     units: t.units,
     prices: t.prices,
     noBuy: t.noBuy,
+    // 자산군 (v2.23): 있을 때만 (폰과 같은 형식)
+    ...((t.groups ?? []).length > 0
+      ? { groups: Object.fromEntries(t.groups!.map((g) => [g.id, { name: g.name, members: g.members, ratios: g.ratios, buyMode: g.buyMode, buyOrder: g.buyOrder, sellMode: g.sellMode, sellOrder: g.sellOrder }])) }
+      : {}),
   };
 }
 

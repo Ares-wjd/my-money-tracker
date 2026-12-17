@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { FormActions, Modal, NumberField, TextField } from '../components/form';
-import { CASH_KEY, DEFAULT_ABSOLUTE, DEFAULT_RELATIVE, codelessKey, isCodeless, keyOf, manualKey, ruleIsSet, toleranceBand, type AllocationTarget } from '../core/allocation';
+import { CASH_KEY, DEFAULT_ABSOLUTE, DEFAULT_RELATIVE, codelessKey, groupHasRatios, groupKey, groupOrdered, isCodeless, keyOf, manualKey, ruleIsSet, toleranceBand, type AllocationGroup, type AllocationTarget, type GroupMode } from '../core/allocation';
 import { decimal, parseDecimal } from '../core/format';
 import { useAppData, useData } from '../data/DataContext';
 import { deleteAllocationTarget, saveAllocationTarget } from '../data/writes';
@@ -48,6 +48,8 @@ export function AllocationForm({ existing, onClose, onSaved }: { existing: Alloc
   const [addCode, setAddCode] = useState('');
   const [addName, setAddName] = useState('');
   const [addPrice, setAddPrice] = useState('');
+  // 자산군 (v2.23): 여러 종목을 묶어 목표 하나로
+  const [groups, setGroups] = useState<AllocationGroup[]>(existing?.groups ?? []);
 
   // 대상 계좌의 종목 (같은 종목은 하나로, 0주 포함)
   const items = new Map<string, string>();
@@ -67,8 +69,11 @@ export function AllocationForm({ existing, onClose, onSaved }: { existing: Alloc
   const stockKeys = keys.filter((k) => k !== CASH_KEY);
 
   const isExcluded = (k: string) => excluded.includes(k);
+  // 자산군에 묶인 종목 → 자산군 (묶인 종목은 따로 목표가 없다)
+  const memberOf = new Map(groups.flatMap((g) => g.members.filter((k) => items.has(k) && !isExcluded(k)).map((k) => [k, g] as const)));
   const percent = (k: string) => (isExcluded(k) ? 0 : parseDecimal(texts[k] ?? '') ?? 0);
-  const sum = keys.reduce((s, k) => s + percent(k), 0);
+  const sum = keys.filter((k) => !memberOf.has(k)).reduce((s, k) => s + percent(k), 0) + groups.reduce((s, g) => s + percent(groupKey(g)), 0);
+  const setGroup = (i: number, g: AllocationGroup) => setGroups(groups.map((x, j) => (j === i ? g : x)));
   const absolute = parseDecimal(absoluteText);
   const relative = parseDecimal(relativeText);
   const band = { threshold: absolute ?? 0, relative: relative !== null && relative > 0 ? relative : null };
@@ -90,7 +95,13 @@ export function AllocationForm({ existing, onClose, onSaved }: { existing: Alloc
     return upper ? `목표 ${w}% → +${decimal(high, 2)}%p / −${decimal(low, 2)}%p (${decimal(Math.max(0, w - low), 2)}~${decimal(w + high, 2)}%)` : `목표 ${w}% → ±${decimal(low, 2)}%p`;
   };
   const badNumber = (t: string | undefined, max = Infinity) => (t ?? '').trim() !== '' && ((parseDecimal(t!) ?? -1) < 0 || (parseDecimal(t!) ?? 0) > max);
-  const invalidPercent = keys.some((k) => !isExcluded(k) && badNumber(texts[k], 100));
+  const invalidPercent = [...keys, ...groups.map(groupKey)].some((k) => !isExcluded(k) && badNumber(texts[k], 100));
+  const groupProblem =
+    groups.some((g) => g.name.trim() === '') ? '자산군 이름을 입력하세요.'
+      : groups.some((g) => g.members.filter((k) => memberOf.has(k)).length < 2) ? '자산군에는 종목을 2개 이상 묶으세요.'
+        : groups.some((g) => Object.values(g.ratios).some((v) => v > 0) && !groupHasRatios(g)) ? '자산군 안 비율은 합계 100% 로 넣으세요 (안 쓰면 모두 비우기).'
+          : groups.some((g) => (g.buyMode === 'RATIO' || g.sellMode === 'RATIO') && !groupHasRatios(g)) ? '비율 방식을 쓰려면 자산군 안 비율을 넣으세요.'
+            : null;
   const invalidUnit = stockKeys.some((k) => badNumber(unitTexts[k]) || badNumber(priceTexts[k]));
 
   const problem =
@@ -98,6 +109,7 @@ export function AllocationForm({ existing, onClose, onSaved }: { existing: Alloc
       : accountIds.length === 0 ? '대상 계좌를 고르세요.'
         : invalidPercent ? '목표 비중은 0~100% 로 입력하세요.'
           : invalidUnit ? '매수 단위·현재가를 확인하세요.'
+            : groupProblem !== null ? groupProblem
             : Math.abs(sum - 100) > 0.01 ? `목표 합계가 100% 가 되어야 합니다 (지금 ${decimal(sum, 2)}%).`
               : badNumber(absoluteText, 100) || badNumber(relativeText, 100) || (!sameBands && (badNumber(upperAbsoluteText, 100) || badNumber(upperRelativeText, 100)))
                 ? '허용 범위의 절대·상대 기준은 0~100 으로 입력하세요.'
@@ -152,7 +164,8 @@ export function AllocationForm({ existing, onClose, onSaved }: { existing: Alloc
 
   const save = async () => {
     const targets: { [key: string]: number } = {};
-    for (const k of keys) if (percent(k) > 0) targets[k] = percent(k);
+    for (const k of keys) if (!memberOf.has(k) && percent(k) > 0) targets[k] = percent(k);
+    for (const g of groups) if (percent(groupKey(g)) > 0) targets[groupKey(g)] = percent(groupKey(g));
     const id = await saveAllocationTarget(uid, {
       id: existing?.id ?? '', name: name.trim(), accountIds, targets, includeCash, ...band, upper, createdAt: existing?.createdAt ?? 0,
       // 지금 대상 계좌에 있는 종목만 제외 목록에 남긴다
@@ -162,6 +175,18 @@ export function AllocationForm({ existing, onClose, onSaved }: { existing: Alloc
       prices: numbers(priceTexts, (k) => !held.has(k) && items.has(k)),
       units: numbers(unitTexts, (k) => items.has(k)),
       noBuy: noBuy.filter((k) => items.has(k) && !excluded.includes(k)),
+      // 자산군: 지금 목록에 있고 제외하지 않은 종목만, 비율·순서도 그 종목만
+      groups: groups.map((g) => {
+        const members = g.members.filter((k) => memberOf.has(k));
+        return {
+          ...g,
+          name: g.name.trim(),
+          members,
+          ratios: Object.fromEntries(Object.entries(g.ratios).filter(([k, v]) => members.includes(k) && v > 0)),
+          buyOrder: groupOrdered(g, g.buyOrder).filter((k) => members.includes(k)),
+          sellOrder: groupOrdered(g, g.sellOrder).filter((k) => members.includes(k)),
+        };
+      }),
     });
     onSaved?.(id);
   };
@@ -240,6 +265,7 @@ export function AllocationForm({ existing, onClose, onSaved }: { existing: Alloc
           const label = k === CASH_KEY ? '예수금' : items.get(k) ?? k;
           const off = isExcluded(k);
           const unheld = k !== CASH_KEY && !held.has(k);
+          const inGroup = memberOf.get(k);
           return (
             <div key={k} className={off ? 'target-item excluded' : 'target-item'}>
               <div className="target-row">
@@ -248,19 +274,22 @@ export function AllocationForm({ existing, onClose, onSaved }: { existing: Alloc
                   <span className="muted small">
                     {k === CASH_KEY || k.startsWith('id:') || isCodeless(k) ? '' : k}
                     {off ? ' · 제외' : unheld ? ' · 미보유' : ''}
+                    {inGroup ? ` · 자산군 ${inGroup.name || '(이름 없음)'}` : ''}
                     {!off && noBuy.includes(k) ? ' · 지금 매수 안 함' : ''}
                   </span>
                 </span>
                 <span className="target-inputs">
                   {off ? (
                     <span className="muted small">계산에서 뺌</span>
+                  ) : inGroup ? (
+                    <span className="muted small">자산군 목표</span>
                   ) : (
                     <span className="unit-input">
                       <input inputMode="decimal" aria-label={`${label} 목표 %`} value={texts[k] ?? ''} placeholder="0" onChange={(e) => setTexts({ ...texts, [k]: e.target.value.replace(/[^0-9.]/g, '').slice(0, 6) })} />%
                     </span>
                   )}
                   {unheld && <button type="button" className="icon-button" aria-label={`${label} 빼기`} onClick={() => removeManual(k)}>✕</button>}
-                  {k !== CASH_KEY && held.has(k) && (
+                  {k !== CASH_KEY && held.has(k) && !inGroup && (
                     <label className="check small">
                       <input type="checkbox" checked={off} onChange={() => setExcluded(off ? excluded.filter((x) => x !== k) : [...excluded, k])} />
                       제외
@@ -296,6 +325,27 @@ export function AllocationForm({ existing, onClose, onSaved }: { existing: Alloc
             </div>
           );
         })}
+        <span className="field-label">자산군 (여러 종목을 묶어 목표 하나로)</span>
+        <span className="field-hint">예: 금 10% = KRX 금현물 + 금현물 ETF. 묶인 종목은 따로 목표를 넣지 않고, 비중 표·도넛에는 자산군 하나로 보입니다.</span>
+        {groups.map((g, i) => (
+          <GroupEditor
+            key={g.id}
+            group={g}
+            // 다른 자산군에 묶이지 않았고 제외하지 않은 종목만 고를 수 있다
+            candidates={stockKeys.filter((k) => !isExcluded(k) && (!memberOf.has(k) || memberOf.get(k)!.id === g.id))}
+            nameOf={(k) => items.get(k) ?? k}
+            percentText={texts[groupKey(g)] ?? ''}
+            onPercent={(v) => setTexts({ ...texts, [groupKey(g)]: v })}
+            onChange={(next) => setGroup(i, next)}
+            onDelete={() => {
+              setTexts(without(texts, groupKey(g)));
+              setGroups(groups.filter((_, j) => j !== i));
+            }}
+          />
+        ))}
+        <button type="button" className="text-button align-start" onClick={() => setGroups([...groups, { id: 'g' + Date.now().toString(36), name: '', members: [], ratios: {}, buyMode: 'PRIORITY', buyOrder: [], sellMode: 'PRIORITY', sellOrder: [] }])}>
+          + 자산군 추가
+        </button>
         {adding ? (
           <div className="sub-card">
             <div className="choices" role="radiogroup" aria-label="시장">
@@ -335,5 +385,122 @@ export function AllocationForm({ existing, onClose, onSaved }: { existing: Alloc
         deleteLabel="비중 설정 삭제"
       />
     </Modal>
+  );
+}
+
+/** 자산군 하나 편집 (v2.23): 이름·목표 %·묶을 종목·자산군 안 비율·매수/매도 방식과 우선 순서. */
+function GroupEditor({ group, candidates, nameOf, percentText, onPercent, onChange, onDelete }: {
+  group: AllocationGroup;
+  candidates: string[];
+  nameOf: (k: string) => string;
+  percentText: string;
+  onPercent: (v: string) => void;
+  onChange: (g: AllocationGroup) => void;
+  onDelete: () => void;
+}) {
+  const [ratioTexts, setRatioTexts] = useState<Texts>(() => toTexts(group.ratios));
+  const members = group.members.filter((k) => candidates.includes(k));
+  const toggle = (k: string) => onChange({ ...group, members: group.members.includes(k) ? group.members.filter((x) => x !== k) : [...group.members, k] });
+  const setRatio = (k: string, t: string) => {
+    setRatioTexts({ ...ratioTexts, [k]: t });
+    const n = parseDecimal(t);
+    onChange({ ...group, ratios: n === null || n <= 0 ? without(group.ratios, k) : { ...group.ratios, [k]: n } });
+  };
+  return (
+    <div className="sub-card">
+      <div className="target-row">
+        <TextField label="자산군 이름" placeholder="예: 금" value={group.name} onChange={(v) => onChange({ ...group, name: v })} maxLength={30} />
+        <span className="unit-input">
+          <input inputMode="decimal" aria-label={`${group.name || '자산군'} 목표 %`} value={percentText} placeholder="0" onChange={(e) => onPercent(e.target.value.replace(/[^0-9.]/g, '').slice(0, 6))} />%
+        </span>
+      </div>
+      <span className="field-label">묶을 종목 (2개 이상)</span>
+      <div className="choices wrap" role="group" aria-label="묶을 종목">
+        {candidates.map((k) => (
+          <button type="button" key={k} aria-pressed={members.includes(k)} className={members.includes(k) ? 'choice on' : 'choice'} onClick={() => toggle(k)}>
+            {members.includes(k) && <span aria-hidden="true">✓ </span>}
+            {nameOf(k)}
+          </button>
+        ))}
+      </div>
+      {members.length > 0 && (
+        <>
+          <span className="field-label">자산군 안 비율 (선택, 합계 100%)</span>
+          {members.map((k) => (
+            <div key={k} className="target-row">
+              <span>{nameOf(k)}</span>
+              <span className="unit-input">
+                <input inputMode="decimal" aria-label={`${nameOf(k)} 자산군 안 비율`} value={ratioTexts[k] ?? ''} placeholder="-" onChange={(e) => setRatio(k, e.target.value.replace(/[^0-9.]/g, '').slice(0, 6))} />%
+              </span>
+            </div>
+          ))}
+          <ModeAndOrder
+            title="매수"
+            ratioHelp="비율에 맞게 부족한 종목부터 삽니다."
+            priorityHelp="1순위로 최대한 사고, 단가 때문에 못 산 남은 돈은 다음 순위로 삽니다."
+            mode={group.buyMode}
+            order={groupOrdered(group, group.buyOrder).filter((k) => members.includes(k))}
+            nameOf={nameOf}
+            onMode={(m) => onChange({ ...group, buyMode: m })}
+            onOrder={(o) => onChange({ ...group, buyOrder: o })}
+          />
+          <ModeAndOrder
+            title="매도 (사고팔기)"
+            ratioHelp="팔 금액을 비율대로 나눠 팝니다."
+            priorityHelp="1순위부터 가진 만큼 팝니다."
+            mode={group.sellMode}
+            order={groupOrdered(group, group.sellOrder).filter((k) => members.includes(k))}
+            nameOf={nameOf}
+            onMode={(m) => onChange({ ...group, sellMode: m })}
+            onOrder={(o) => onChange({ ...group, sellOrder: o })}
+          />
+        </>
+      )}
+      <button type="button" className="text-button danger align-end" onClick={onDelete}>자산군 삭제</button>
+    </div>
+  );
+}
+
+/** 자산군의 매수·매도 방식 ([우선순위] [비율])과 우선 순서 (▲▼로 바꿈). */
+function ModeAndOrder({ title, ratioHelp, priorityHelp, mode, order, nameOf, onMode, onOrder }: {
+  title: string;
+  ratioHelp: string;
+  priorityHelp: string;
+  mode: GroupMode;
+  order: string[];
+  nameOf: (k: string) => string;
+  onMode: (m: GroupMode) => void;
+  onOrder: (o: string[]) => void;
+}) {
+  const move = (i: number, j: number) => {
+    const next = [...order];
+    const [x] = next.splice(i, 1);
+    next.splice(j, 0, x);
+    onOrder(next);
+  };
+  return (
+    <div className="group-mode">
+      <span className="field-label">{title} 방식</span>
+      <div className="choices" role="radiogroup" aria-label={`${title} 방식`}>
+        {(['PRIORITY', 'RATIO'] as const).map((m) => (
+          <button type="button" key={m} role="radio" aria-checked={mode === m} className={mode === m ? 'choice on' : 'choice'} onClick={() => onMode(m)}>
+            {mode === m && <span aria-hidden="true">✓ </span>}
+            {m === 'RATIO' ? '비율' : '우선순위'}
+          </button>
+        ))}
+      </div>
+      <span className="field-hint">{mode === 'RATIO' ? ratioHelp : priorityHelp}</span>
+      {mode === 'PRIORITY' && (
+        <ol className="priority-list">
+          {order.map((k, i) => (
+            <li key={k}>
+              <span>{nameOf(k)}</span>
+              <button type="button" className="icon-button" aria-label={`${nameOf(k)} 위로`} disabled={i === 0} onClick={() => move(i, i - 1)}>▲</button>
+              <button type="button" className="icon-button" aria-label={`${nameOf(k)} 아래로`} disabled={i === order.length - 1} onClick={() => move(i, i + 1)}>▼</button>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
   );
 }

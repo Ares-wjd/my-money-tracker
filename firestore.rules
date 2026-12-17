@@ -225,7 +225,7 @@ service cloud.firestore {
       match /allocationTargets/{id} {
         allow read, delete: if isOwner(uid);
         allow create, update: if isOwner(uid)
-          && onlyKeys(['name', 'accountIds', 'targets', 'excluded', 'names', 'units', 'prices', 'noBuy', 'includeCash', 'threshold', 'relative', 'upper', 'createdAt'])
+          && onlyKeys(['name', 'accountIds', 'targets', 'excluded', 'names', 'units', 'prices', 'noBuy', 'includeCash', 'threshold', 'relative', 'upper', 'createdAt', 'groups'])
           && str(data().name, 100)
           && data().accountIds is list && data().accountIds.size() <= 20
           && data().targets is map && data().targets.size() <= 100
@@ -234,6 +234,7 @@ service cloud.firestore {
           && (!('units' in data()) || (data().units is map && data().units.size() <= 100))
           && (!('prices' in data()) || (data().prices is map && data().prices.size() <= 100))
           && (!('noBuy' in data()) || (data().noBuy is list && data().noBuy.size() <= 200))
+          && (!('groups' in data()) || (data().groups is map && data().groups.size() <= 30))
           && data().includeCash is bool
           && num(data().threshold) && data().threshold >= 0 && data().threshold <= 100
           && (!('relative' in data()) || data().relative == null || (num(data().relative) && data().relative >= 0 && data().relative <= 100))

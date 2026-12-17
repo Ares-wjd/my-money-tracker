@@ -44,6 +44,10 @@ describe('Firestore 저장 형식', () => {
 
     const t = { id: 't1', name: 'ISA 자산배분', accountIds: ['a1'], targets: { 'KR:360750': 40, CASH: 10 }, includeCash: true, threshold: 2.5, relative: 25, upper: { threshold: 10, relative: 50 }, createdAt: 7, excluded: ['KR:005930'], names: { 'US:QQQM': 'Invesco QQQM' }, units: { 'US:VOO': 1000 }, prices: { 'manual-kr:x1': 50000 }, noBuy: ['manual-kr:x1'] };
     expect(toAllocationTarget('t1', allocationTargetDoc(t))).toEqual(t);
+    // 자산군 (v2.23): 있을 때만 저장, 다시 읽어도 같다
+    expect('groups' in allocationTargetDoc(t)).toBe(false);
+    const withGroups = { ...t, targets: { ...t.targets, 'group:g1': 10 }, groups: [{ id: 'g1', name: '금', members: ['KR:M04020000', 'KR:411060'], ratios: { 'KR:M04020000': 70, 'KR:411060': 30 }, buyMode: 'PRIORITY' as const, buyOrder: ['KR:M04020000'], sellMode: 'RATIO' as const, sellOrder: [] }] };
+    expect(toAllocationTarget('t1', allocationTargetDoc(withGroups))).toEqual(withGroups);
     const group = { id: 'grp', accountId: 's1', name: 'IT 세트', dueDate: '2028-11-30', combined: false, createdAt: 6 };
     expect(toSavingsGoalGroup('grp', savingsGoalGroupDoc(group))).toEqual(group);
   });

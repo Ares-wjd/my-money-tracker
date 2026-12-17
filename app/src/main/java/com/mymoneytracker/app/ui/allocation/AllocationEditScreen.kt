@@ -65,7 +65,9 @@ import com.mymoneytracker.core.model.AssetType
 import com.mymoneytracker.core.model.Holding
 import com.mymoneytracker.core.model.InvestmentAccount
 import com.mymoneytracker.core.portfolio.AllocationCalculator
+import com.mymoneytracker.core.portfolio.AllocationGroup
 import com.mymoneytracker.core.portfolio.AllocationTarget
+import com.mymoneytracker.core.portfolio.GroupMode
 import com.mymoneytracker.core.portfolio.ToleranceRule
 import kotlin.math.abs
 import com.mymoneytracker.app.ui.common.cardTitleStyle
@@ -163,6 +165,8 @@ private fun AllocationForm(
     var addName by rememberSaveable { mutableStateOf("") }
     var addPrice by rememberSaveable { mutableStateOf("") }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    // 자산군 (v2.23): 여러 종목을 묶어 목표 하나로
+    val groups = remember { mutableStateListOf<AllocationGroup>().apply { addAll(initial?.groups.orEmpty()) } }
 
     // 대상 계좌의 종목 (같은 종목은 하나로, 0주 포함)
     val items = linkedMapOf<String, String>()
@@ -175,6 +179,8 @@ private fun AllocationForm(
     initial?.targets?.keys?.filter { it != AllocationCalculator.CASH && it !in items }?.forEach { items[it] = it.substringAfter(':') }
     val stockKeys = items.keys.toList()
     val keys = stockKeys + if (includeCash) listOf(AllocationCalculator.CASH) else emptyList()
+    // 자산군에 묶인 종목 → 자산군 (묶인 종목은 따로 목표가 없다)
+    val memberOf = groups.flatMap { g -> g.members.filter { it in items && it !in excluded }.map { it to g } }.toMap()
 
     // 제외한 종목은 목표 % 를 받지 않고 계산에서 뺀다
     fun percent(k: String) = if (k in excluded) 0.0 else MoneyFormat.parseDecimal(texts[k].orEmpty()) ?: 0.0
@@ -184,7 +190,7 @@ private fun AllocationForm(
         val n = MoneyFormat.parseDecimal(t) ?: return true
         return n < 0 || n > max
     }
-    val sum = keys.sumOf { percent(it) }
+    val sum = keys.filter { it !in memberOf }.sumOf { percent(it) } + groups.sumOf { percent(it.key) }
     val absolute = MoneyFormat.parseDecimal(absoluteText) ?: 0.0
     val relative = MoneyFormat.parseDecimal(relativeText)?.takeIf { it > 0 }
     val lowerRule = ToleranceRule(absolute, relative)
@@ -196,7 +202,12 @@ private fun AllocationForm(
     val problem = when {
         name.isBlank() -> "이름을 입력하세요."
         accountIds.isEmpty() -> "대상 계좌를 고르세요."
-        keys.any { it !in excluded && bad(texts[it], 100.0) } -> "목표 비중은 0~100% 로 입력하세요."
+        (keys + groups.map { it.key }).any { it !in excluded && bad(texts[it], 100.0) } -> "목표 비중은 0~100% 로 입력하세요."
+        groups.any { it.name.isBlank() } -> "자산군 이름을 입력하세요."
+        groups.any { g -> g.members.count { it in memberOf } < 2 } -> "자산군에는 종목을 2개 이상 묶으세요."
+        groups.any { g -> g.ratios.values.any { it > 0 } && !g.hasRatios } -> "자산군 안 비율은 합계 100% 로 넣으세요 (안 쓰면 모두 비우기)."
+        groups.any { g -> (g.buyMode == GroupMode.RATIO || g.sellMode == GroupMode.RATIO) && !g.hasRatios } ->
+            "비율 방식을 쓰려면 자산군 안 비율을 넣으세요."
         stockKeys.any { bad(unitTexts[it]) || bad(priceTexts[it]) } -> "매수 단위·현재가를 확인하세요."
         abs(sum - 100) > 0.01 -> "목표 합계가 100% 가 되어야 합니다 (지금 ${MoneyFormat.decimal(sum, 2)}%)."
         bad(absoluteText, 100.0) || bad(relativeText, 100.0) ||
@@ -313,6 +324,7 @@ private fun AllocationForm(
             val off = k in excluded
             val isCash = k == AllocationCalculator.CASH
             val unheld = !isCash && k !in held
+            val inGroup = memberOf[k]
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(1f)) {
@@ -321,7 +333,8 @@ private fun AllocationForm(
                             off -> " (제외)"
                             unheld -> " (미보유)"
                             else -> ""
-                        } + if (!off && k in noBuy) " · 지금 매수 안 함" else "",
+                        } + (inGroup?.let { " · 자산군 ${it.name.ifBlank { "(이름 없음)" }}" } ?: "") +
+                            if (!off && k in noBuy) " · 지금 매수 안 함" else "",
                         style = MaterialTheme.typography.bodyLarge,
                         color = if (off) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                     )
@@ -329,7 +342,7 @@ private fun AllocationForm(
                         Text(k, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                if (!off) {
+                if (!off && inGroup == null) {
                     OutlinedTextField(
                         value = texts[k].orEmpty(),
                         onValueChange = { v -> texts[k] = v.filter { it.isDigit() || it == '.' }.take(6) },
@@ -349,7 +362,7 @@ private fun AllocationForm(
                         priceTexts.remove(k)
                     }) { Icon(Icons.Filled.Close, contentDescription = "${items[k]} 빼기") }
                 }
-                if (!isCash && !unheld) {
+                if (!isCash && !unheld && inGroup == null) {
                     Row(
                         Modifier.clickable { if (off) excluded.remove(k) else excluded.add(k) },
                         verticalAlignment = Alignment.CenterVertically,
@@ -415,6 +428,33 @@ private fun AllocationForm(
                     }
                 }
             }
+        }
+
+        // 자산군 (v2.23)
+        Text("자산군 (여러 종목을 묶어 목표 하나로)", style = cardTitleStyle())
+        Text(
+            "예: 금 10% = KRX 금현물 + 금현물 ETF. 묶인 종목은 따로 목표를 넣지 않고, 비중 표·도넛에는 자산군 하나로 보입니다.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        groups.forEachIndexed { index, g ->
+            // 다른 자산군에 묶이지 않았고 제외하지 않은 종목만 고를 수 있다
+            val candidates = stockKeys.filter { k -> k !in excluded && (memberOf[k] == null || memberOf[k]?.id == g.id) }
+            GroupEditor(
+                group = g,
+                candidates = candidates,
+                nameOf = { items[it].orEmpty() },
+                percentText = texts[g.key].orEmpty(),
+                onPercent = { v -> texts[g.key] = v },
+                onChange = { groups[index] = it },
+                onDelete = {
+                    texts.remove(g.key)
+                    groups.removeAt(index)
+                },
+            )
+        }
+        TextButton(onClick = { groups += AllocationGroup(id = "g" + System.currentTimeMillis().toString(36), name = "", members = emptyList()) }) {
+            Text("+ 자산군 추가")
         }
 
         if (adding) {
@@ -495,7 +535,8 @@ private fun AllocationForm(
                         id = initial?.id.orEmpty(),
                         name = name.trim(),
                         accountIds = accountIds.toList(),
-                        targets = keys.filter { percent(it) > 0 }.associateWith { percent(it) },
+                        targets = keys.filter { it !in memberOf && percent(it) > 0 }.associateWith { percent(it) } +
+                            groups.filter { percent(it.key) > 0 }.associate { it.key to percent(it.key) },
                         includeCash = includeCash,
                         threshold = absolute,
                         relative = relative,
@@ -508,6 +549,17 @@ private fun AllocationForm(
                         prices = numbers(priceTexts) { it !in held && it in items },
                         units = numbers(unitTexts) { it in items },
                         noBuy = noBuy.filter { it in items && it !in excluded },
+                        // 자산군: 지금 목록에 있고 제외하지 않은 종목만, 비율·순서도 그 종목만
+                        groups = groups.map { g ->
+                            val members = g.members.filter { it in memberOf }
+                            g.copy(
+                                name = g.name.trim(),
+                                members = members,
+                                ratios = g.ratios.filter { (k, v) -> k in members && v > 0 },
+                                buyOrder = g.ordered(g.buyOrder).filter { it in members },
+                                sellOrder = g.ordered(g.sellOrder).filter { it in members },
+                            )
+                        },
                     ),
                 )
             },
@@ -525,5 +577,129 @@ private fun AllocationForm(
             onConfirm = onDelete,
             onDismiss = { confirmDelete = false },
         )
+    }
+}
+
+/** 자산군 하나 편집 (v2.23): 이름·목표 %·묶을 종목·자산군 안 비율·매수/매도 방식과 우선 순서. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GroupEditor(
+    group: AllocationGroup,
+    candidates: List<String>,
+    nameOf: (String) -> String,
+    percentText: String,
+    onPercent: (String) -> Unit,
+    onChange: (AllocationGroup) -> Unit,
+    onDelete: () -> Unit,
+) {
+    val ratioTexts = remember(group.id) { mutableStateMapOf<String, String>().apply { group.ratios.forEach { (k, v) -> put(k, numberText(v)) } } }
+    val members = group.members.filter { it in candidates }
+    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = appCardColors(), border = appCardBorder()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextInput("자산군 이름 (예: 금)", group.name, { onChange(group.copy(name = it)) }, maxLength = 30, modifier = Modifier.weight(1f))
+                OutlinedTextField(
+                    value = percentText,
+                    onValueChange = { v -> onPercent(v.filter { it.isDigit() || it == '.' }.take(6)) },
+                    placeholder = { Text("0") },
+                    suffix = { Text("%") },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(textAlign = TextAlign.End),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.width(96.dp),
+                )
+            }
+            Text("묶을 종목 (2개 이상)", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                candidates.forEach { k ->
+                    AppFilterChip(
+                        selected = k in members,
+                        label = nameOf(k),
+                        onClick = { onChange(group.copy(members = if (k in group.members) group.members - k else group.members + k)) },
+                    )
+                }
+            }
+            if (members.isNotEmpty()) {
+                Text("자산군 안 비율 (선택, 합계 100%)", style = MaterialTheme.typography.labelLarge)
+                members.forEach { k ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(nameOf(k), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        OutlinedTextField(
+                            value = ratioTexts[k].orEmpty(),
+                            onValueChange = { v ->
+                                val t = v.filter { it.isDigit() || it == '.' }.take(6)
+                                ratioTexts[k] = t
+                                val n = MoneyFormat.parseDecimal(t)
+                                onChange(group.copy(ratios = if (n == null || n <= 0) group.ratios - k else group.ratios + (k to n)))
+                            },
+                            placeholder = { Text("-") },
+                            suffix = { Text("%") },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(textAlign = TextAlign.End),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.width(96.dp),
+                        )
+                    }
+                }
+                ModeAndOrder(
+                    title = "매수",
+                    ratioHelp = "비율에 맞게 부족한 종목부터 삽니다.",
+                    priorityHelp = "1순위로 최대한 사고, 단가 때문에 못 산 남은 돈은 다음 순위로 삽니다.",
+                    mode = group.buyMode,
+                    order = group.ordered(group.buyOrder).filter { it in members },
+                    nameOf = nameOf,
+                    onMode = { onChange(group.copy(buyMode = it)) },
+                    onOrder = { onChange(group.copy(buyOrder = it)) },
+                )
+                ModeAndOrder(
+                    title = "매도 (사고팔기)",
+                    ratioHelp = "팔 금액을 비율대로 나눠 팝니다.",
+                    priorityHelp = "1순위부터 가진 만큼 팝니다.",
+                    mode = group.sellMode,
+                    order = group.ordered(group.sellOrder).filter { it in members },
+                    nameOf = nameOf,
+                    onMode = { onChange(group.copy(sellMode = it)) },
+                    onOrder = { onChange(group.copy(sellOrder = it)) },
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDelete) { Text("자산군 삭제", color = MaterialTheme.colorScheme.error) }
+            }
+        }
+    }
+}
+
+/** 자산군의 매수·매도 방식 ([비율] [우선순위])과 우선 순서 (▲▼로 바꿈). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModeAndOrder(
+    title: String,
+    ratioHelp: String,
+    priorityHelp: String,
+    mode: GroupMode,
+    order: List<String>,
+    nameOf: (String) -> String,
+    onMode: (GroupMode) -> Unit,
+    onOrder: (List<String>) -> Unit,
+) {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Text("$title 방식", style = MaterialTheme.typography.labelLarge)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        AppFilterChip(selected = mode == GroupMode.PRIORITY, label = "우선순위", onClick = { onMode(GroupMode.PRIORITY) })
+        AppFilterChip(selected = mode == GroupMode.RATIO, label = "비율", onClick = { onMode(GroupMode.RATIO) })
+    }
+    Text(
+        if (mode == GroupMode.RATIO) ratioHelp else priorityHelp,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (mode == GroupMode.PRIORITY) {
+        order.forEachIndexed { i, k ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${i + 1}. ${nameOf(k)}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                TextButton(onClick = { onOrder(order.toMutableList().apply { add(i - 1, removeAt(i)) }) }, enabled = i > 0) { Text("▲") }
+                TextButton(onClick = { onOrder(order.toMutableList().apply { add(i + 1, removeAt(i)) }) }, enabled = i < order.lastIndex) { Text("▼") }
+            }
+        }
     }
 }

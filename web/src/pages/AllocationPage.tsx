@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Card, PlaceholderBadge, TickerBadge, Warning } from '../components/ui';
 import { WonField } from '../components/form';
-import { allocationView, buyOnly, isCodeless, isHighlighted, keyOf, rebalance, toleranceLabel, toleranceRange, type AllocationRow, type AllocationView, type TradeSuggestion } from '../core/allocation';
+import { allocationView, buyOnly, groupHasRatios, groupRatio, isCodeless, isHighlighted, keyOf, rebalance, toleranceLabel, toleranceRange, type AllocationRow, type AllocationView, type TradeSuggestion } from '../core/allocation';
 import { decimal, manwon, parseDecimal, signedWon, usd, won } from '../core/format';
 import { today } from '../core/dates';
 import { tradeUsdKrw } from '../core/market';
@@ -173,6 +173,7 @@ function manwonShort(value: number): string {
 
 /** 배지가 없는 줄의 회색 배지 글자: 예수금은 "현금", 미보유 종목은 코드(없으면 "티커 없음"). */
 function placeholderText(r: AllocationRow): string {
+  if (r.group) return '자산군';
   if (r.isCash) return '현금';
   const code = r.key.includes(':') && !isCodeless(r.key) ? r.key.slice(r.key.indexOf(':') + 1) : '';
   return code ? code.slice(0, 6) : '티커 없음';
@@ -299,7 +300,7 @@ export function AllocationPage() {
                     const hl = isHighlighted(view, r);
                     // 부족은 파랑, 초과는 빨강 (기준 이내는 색 없음)
                     const dir = r.diffPoints > 0 ? 'over' : 'short';
-                    return (
+                    return [
                       <tr key={r.key} className={hl ? dir : ''}>
                         <td>
                           <span className="toggle-row">
@@ -325,7 +326,25 @@ export function AllocationPage() {
                           {hl && <span className={`diff-tag ${dir}`}>{r.diffPoints > 0 ? '▲ 초과' : '▼ 부족'}</span>}
                         </td>
                         <td className="num optional">{won(r.valueKrw)}</td>
-                      </tr>
+                      </tr>,
+                    ].concat(
+                      // 자산군 (v2.23): 묶인 종목별 평가금과 자산군 안 실제 비율 (비율을 정했으면 목표도)
+                      r.group
+                        ? [
+                            <tr key={`${r.key}-members`} className="group-members-row">
+                              <td colSpan={5}>
+                                <div className="group-members muted small">
+                                  {(r.members ?? []).map((m) => (
+                                    <span key={m.key}>
+                                      · {m.name} · {won(m.valueKrw)} · 자산군 안 {pct(r.valueKrw > 0 ? m.valueKrw / r.valueKrw : 0)}
+                                      {groupHasRatios(r.group!) ? ` (목표 ${decimal(groupRatio(r.group!, m.key) * 100, 1)}%)` : ''}
+                                    </span>
+                                  ))}
+                                </div>
+                              </td>
+                            </tr>,
+                          ]
+                        : [],
                     );
                   })}
                 </tbody>
@@ -357,7 +376,7 @@ export function AllocationPage() {
             {plan.poolKrw > 0 && buys.length === 0 && <p className="muted small">목표 비중이 있는 종목이 없습니다.</p>}
             {buys.map((s) => (
               <div key={s.row.key} className="row">
-                <span>{s.row.isCash ? '예수금으로 남김' : s.row.name}</span>
+                <span>{s.row.isCash ? '예수금으로 남김' : s.groupName ? `${s.groupName} · ${s.row.name}` : s.row.name}</span>
                 <strong>{tradeText(s, data.usdKrw)}</strong>
               </div>
             ))}
@@ -379,7 +398,7 @@ export function AllocationPage() {
               ) : (
                 trades.map((s) => (
                   <div key={s.row.key} className="row">
-                    <span>{s.row.name}</span>
+                    <span>{s.groupName ? `${s.groupName} · ${s.row.name}` : s.row.name}</span>
                     <strong>{s.amountKrw > 0 ? '사기 ' : '팔기 '}{tradeText(s, data.usdKrw)}</strong>
                   </div>
                 ))

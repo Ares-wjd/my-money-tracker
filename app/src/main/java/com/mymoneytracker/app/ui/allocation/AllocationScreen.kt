@@ -72,6 +72,7 @@ import com.mymoneytracker.app.ui.common.appCardBorder
 import com.mymoneytracker.app.ui.common.paletteColor
 import com.mymoneytracker.core.MoneyFormat
 import com.mymoneytracker.core.portfolio.AllocationCalculator
+import com.mymoneytracker.core.portfolio.AllocationGroup
 import com.mymoneytracker.core.portfolio.AllocationRow
 import com.mymoneytracker.core.portfolio.AllocationTarget
 import com.mymoneytracker.core.portfolio.AllocationView
@@ -269,6 +270,8 @@ private fun AllocationContent(
                 view.rows.forEachIndexed { i, row ->
                     if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     TableRow(row, view.highlighted(row), view.range(row)?.takeIf { row.targetWeight > 0 })
+                    // 자산군 (v2.23): 묶인 종목별 평가금과 자산군 안 실제 비율 (비율을 정했으면 목표도)
+                    row.group?.let { g -> GroupMembers(row, g) }
                 }
             }
         }
@@ -386,6 +389,7 @@ private fun TableRow(row: AllocationRow, highlighted: Boolean, range: Pair<Doubl
             } else {
                 PlaceholderBadge(
                     when {
+                        row.isGroup -> "자산군"
                         row.isCash -> "현금"
                         AllocationCalculator.isCodeless(row.key) || !row.key.contains(':') -> "티커 없음"
                         else -> row.key.substringAfter(':')
@@ -430,6 +434,22 @@ private fun TableRow(row: AllocationRow, highlighted: Boolean, range: Pair<Doubl
     }
 }
 
+/** 자산군 줄 아래: 묶인 종목마다 "KRX 금현물 · 130만원 · 자산군 안 72% (목표 70%)". */
+@Composable
+private fun GroupMembers(row: AllocationRow, group: AllocationGroup) {
+    Column(Modifier.fillMaxWidth().padding(start = 12.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        row.members.forEach { m ->
+            val share = if (row.valueKrw > 0) m.valueKrw / row.valueKrw else 0.0
+            val goal = if (group.hasRatios) " (목표 ${MoneyFormat.decimal(group.ratioOf(m.key) * 100, 1)}%)" else ""
+            Text(
+                "· ${m.name} · ${MoneyFormat.won(m.valueKrw)} · 자산군 안 ${pct(share)}$goal",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 @Composable
 private fun TradeLine(s: TradeSuggestion, usdKrw: Double?, prefix: String) {
     val parts = mutableListOf(MoneyFormat.won(kotlin.math.abs(s.amountKrw)))
@@ -438,7 +458,8 @@ private fun TradeLine(s: TradeSuggestion, usdKrw: Double?, prefix: String) {
     val unit = s.row.holding?.assetType?.unit ?: "주"
     s.shares?.let { parts += if (s.fractional) "약 ${MoneyFormat.decimal(it, 2)}$unit" else "${MoneyFormat.decimal(it, 0)}$unit" }
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(if (s.row.isCash) "예수금으로 남김" else s.row.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val name = if (s.row.isCash) "예수금으로 남김" else s.groupName?.let { "$it · ${s.row.name}" } ?: s.row.name
+        Text(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(prefix + parts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
     }
 }

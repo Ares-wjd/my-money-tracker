@@ -15,7 +15,9 @@ import com.mymoneytracker.core.model.InvestmentAccount
 import com.mymoneytracker.core.model.Market
 import com.mymoneytracker.core.model.Record
 import com.mymoneytracker.core.model.RecordType
+import com.mymoneytracker.core.portfolio.AllocationGroup
 import com.mymoneytracker.core.portfolio.AllocationTarget
+import com.mymoneytracker.core.portfolio.GroupMode
 import com.mymoneytracker.core.portfolio.ToleranceRule
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -78,6 +80,21 @@ class PortfolioRepository(
                 "prices" to target.prices,
                 "noBuy" to target.noBuy,
                 F_CREATED_AT to if (target.createdAt > 0) target.createdAt else System.currentTimeMillis(),
+            ) + listOfNotNull(
+                // 자산군 (v2.23): 있을 때만
+                target.groups.takeIf { it.isNotEmpty() }?.let { gs ->
+                    "groups" to gs.associate { g ->
+                        g.id to mapOf(
+                            "name" to g.name,
+                            "members" to g.members,
+                            "ratios" to g.ratios,
+                            "buyMode" to g.buyMode.name,
+                            "buyOrder" to g.buyOrder,
+                            "sellMode" to g.sellMode.name,
+                            "sellOrder" to g.sellOrder,
+                        )
+                    }
+                },
             ),
         ).logFailure("비중 설정 저장")
         return doc.id
@@ -338,8 +355,28 @@ class PortfolioRepository(
             upper = (get("upper") as? Map<*, *>)?.let { m ->
                 (m["threshold"] as? Number)?.let { ToleranceRule(it.toDouble(), (m["relative"] as? Number)?.toDouble()) }
             },
+            groups = readGroups(get("groups")),
         )
     }
+
+    /** 자산군 (v2.23): { id: { name, members, ratios, buyMode, buyOrder, sellMode, sellOrder } } → id 순. */
+    private fun readGroups(value: Any?): List<AllocationGroup> =
+        (value as? Map<*, *>).orEmpty().mapNotNull { (k, v) ->
+            val id = k as? String ?: return@mapNotNull null
+            val m = v as? Map<*, *> ?: return@mapNotNull null
+            val strings = { f: String -> (m[f] as? List<*>)?.filterIsInstance<String>().orEmpty() }
+            val mode = { f: String -> GroupMode.entries.firstOrNull { it.name == m[f] } ?: GroupMode.PRIORITY }
+            AllocationGroup(
+                id = id,
+                name = m["name"] as? String ?: return@mapNotNull null,
+                members = strings("members"),
+                ratios = numberMap(m["ratios"]),
+                buyMode = mode("buyMode"),
+                buyOrder = strings("buyOrder"),
+                sellMode = mode("sellMode"),
+                sellOrder = strings("sellOrder"),
+            )
+        }.sortedBy { it.id }
 
     private fun parseDate(text: String): LocalDate? = runCatching { LocalDate.parse(text) }.getOrNull()
 

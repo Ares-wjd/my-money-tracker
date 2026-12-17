@@ -35,13 +35,56 @@ data class AllocationTarget(
     val relative: Double? = AllocationCalculator.DEFAULT_RELATIVE,
     /** 상단(초과) 기준을 따로 쓸 때만. null 이면 상단·하단 같은 기준 ([threshold]·[relative]). */
     val upper: ToleranceRule? = null,
+    /** 자산군 (v2.23): 여러 종목을 묶어 목표 하나로. 목표는 [targets] 의 [AllocationGroup.key]. */
+    val groups: List<AllocationGroup> = emptyList(),
 ) {
+    /** 자산군에 묶인 종목 키 → 자산군. */
+    val groupOf: Map<String, AllocationGroup> get() = groups.flatMap { g -> g.members.map { it to g } }.toMap()
+
     /** 하단(부족) 기준 (상단·하단이 같으면 공통 기준). */
     val lower: ToleranceRule get() = ToleranceRule(threshold, relative)
 
     /** 상단(초과) 기준. */
     val upperRule: ToleranceRule get() = upper ?: lower
-    val targetSum: Double get() = targets.filterKeys { includeCash || it != AllocationCalculator.CASH }.values.sum()
+    /** 목표 합계 (자산군에 묶인 종목의 예전 목표는 빼고 자산군 목표로). */
+    val targetSum: Double get() {
+        val members = groupOf.keys
+        return targets.filterKeys { (includeCash || it != AllocationCalculator.CASH) && it !in members }.values.sum()
+    }
+}
+
+/** 자산군 안에서 사고팔 종목을 정하는 방식 (v2.23): 자산군 안 비율대로 · 우선 순서대로. */
+enum class GroupMode { RATIO, PRIORITY }
+
+/**
+ * 자산군 (v2.23): 여러 종목([members], 종목 키)을 묶어 목표 비중 하나로 본다 (예: 금 = KRX 금현물 + 금현물 ETF).
+ * [ratios] 자산군 안 비율 (종목 키 → %, 합계 100, 선택), [buyMode]·[buyOrder] 매수 방식·우선 순서, [sellMode]·[sellOrder] 매도 방식·우선 순서.
+ */
+data class AllocationGroup(
+    val id: String,
+    val name: String,
+    val members: List<String>,
+    val ratios: Map<String, Double> = emptyMap(),
+    val buyMode: GroupMode = GroupMode.PRIORITY,
+    val buyOrder: List<String> = emptyList(),
+    val sellMode: GroupMode = GroupMode.PRIORITY,
+    val sellOrder: List<String> = emptyList(),
+) {
+    /** 목표([AllocationTarget.targets])·비중 표에서 쓰는 키. */
+    val key: String get() = AllocationCalculator.GROUP_PREFIX + id
+
+    /** 자산군 안 비율을 다 넣었는지 (합계 100%). */
+    val hasRatios: Boolean get() = abs(members.sumOf { ratios[it] ?: 0.0 } - 100) < 0.01
+
+    /** 자산군 안 비율 (0~1, 비율을 넣지 않았으면 0). */
+    fun ratioOf(key: String): Double = if (hasRatios) (ratios[key] ?: 0.0) / 100 else 0.0
+
+    /** 우선 순서 (순서에 없는 종목은 묶은 순서대로 뒤에). */
+    fun ordered(order: List<String>): List<String> = order.filter { it in members }.distinct() + members.filter { it !in order }
+
+    /** 실제로 쓰는 매수·매도 방식 (비율을 다 넣지 않았으면 우선순위). */
+    val buyBy: GroupMode get() = if (buyMode == GroupMode.RATIO && hasRatios) GroupMode.RATIO else GroupMode.PRIORITY
+    val sellBy: GroupMode get() = if (sellMode == GroupMode.RATIO && hasRatios) GroupMode.RATIO else GroupMode.PRIORITY
 }
 
 /** 허용 범위 기준: 허용 편차 = min(절대 [threshold] %p, 목표 × 상대 [relative] %). 0·null 인 기준은 쓰지 않는다. */
@@ -68,7 +111,13 @@ data class AllocationRow(
     val priceLocal: Double?,
     val currentWeight: Double,
     val targetWeight: Double,
+    /** 자산군 줄이면 그 자산군 (v2.23). */
+    val group: AllocationGroup? = null,
+    /** 자산군 줄의 묶인 종목 줄 (목표는 자산군 목표 × 자산군 안 비율, 비율이 없으면 0). */
+    val members: List<AllocationRow> = emptyList(),
 ) {
+    val isGroup: Boolean get() = group != null
+
     /** 실제 − 목표 (%p). */
     val diffPoints: Double get() = (currentWeight - targetWeight) * 100
     val isCash: Boolean get() = key == AllocationCalculator.CASH
@@ -115,7 +164,14 @@ data class AllocationView(
  * 계산기 결과 한 줄: 살(+)/팔(−) 원화 금액과 주 수.
  * [shares] 는 1주 단위면 정확한 주 수, 금액 단위면 대략 주 수(소수), 가격을 모르면 null. [fractional] 은 금액 단위인지.
  */
-data class TradeSuggestion(val row: AllocationRow, val amountKrw: Double, val shares: Double?, val fractional: Boolean = false)
+data class TradeSuggestion(
+    val row: AllocationRow,
+    val amountKrw: Double,
+    val shares: Double?,
+    val fractional: Boolean = false,
+    /** 자산군에 묶인 종목이면 그 자산군 이름 (v2.23, 계산기에서 자산군 아래에 보여줌). */
+    val groupName: String? = null,
+)
 
 /**
  * 사고팔기 계산의 해외 양도세 한도. [realizedKrw] 올해 해외 실현손익(원), [averageCostKrw] 종목 키 → 원화 평균단가(1주),
@@ -154,6 +210,8 @@ object AllocationCalculator {
     fun band(target: AllocationTarget, weightPercent: Double): Double? = target.lower.band(weightPercent)
 
     const val CASH = "CASH"
+    /** 자산군 키 앞부분 (v2.23). */
+    const val GROUP_PREFIX = "group:"
     const val KR_PREFIX = "KR:"
     const val US_PREFIX = "US:"
     /** 종목코드 없이 직접 추가한 종목의 키 앞부분. */
@@ -188,11 +246,13 @@ object AllocationCalculator {
 
         data class Raw(val key: String, val name: String, val holding: Holding?, val qty: Double, val value: Double, val priceKrw: Double?, val priceLocal: Double?)
 
+        val groupOf = target.groupOf
         val raws = mutableListOf<Raw>()
         byKey.forEach { (key, valuations) ->
             val qty = valuations.sumOf { it.position.quantity }
             val held = qty > 0
-            if (!held && (target.targets[key] ?: 0.0) <= 0.0) return@forEach
+            // 자산군에 묶인 종목은 안 샀어도 넣는다 (우선순위 매수에 현재가가 필요)
+            if (!held && (target.targets[key] ?: 0.0) <= 0.0 && key !in groupOf) return@forEach
             if (held && valuations.any { it.position.quantity > 0 && it.marketValueKrw == null }) missingPrice = true
             val value = valuations.sumOf { it.marketValueKrw ?: 0.0 }
             val sample = valuations.maxByOrNull { it.position.quantity }!!
@@ -205,7 +265,9 @@ object AllocationCalculator {
             raws += Raw(CASH, "예수금", null, 0.0, cash, null, null)
         }
         // 목표에는 있는데 대상 계좌에 종목이 없는 키 (종목을 지웠거나 계좌를 뺐을 때)
-        target.targets.filter { (k, v) -> v > 0 && k != CASH && k !in target.excluded && raws.none { it.key == k } }.forEach { (k, _) ->
+        // 자산군에 묶인 종목도 계좌에 없으면 같은 방법으로 (직접 추가한 종목)
+        val wanted = target.targets.filter { (k, v) -> v > 0 }.keys.filter { !it.startsWith(GROUP_PREFIX) } + groupOf.keys
+        wanted.distinct().filter { k -> k != CASH && k !in target.excluded && raws.none { it.key == k } }.forEach { k ->
             // 현재가를 직접 넣었으면 주 수 계산에 쓴다 (해외는 달러 → 원)
             val local = target.prices[k]?.takeIf { it > 0 }
             val foreign = k.startsWith(US_PREFIX) || k.startsWith(MANUAL_US_PREFIX)
@@ -215,19 +277,38 @@ object AllocationCalculator {
         }
 
         val total = raws.sumOf { it.value }
-        val rows = raws.map { r ->
+        fun row(r: Raw, weight: Double) = AllocationRow(
+            key = r.key,
+            name = r.name,
+            holding = r.holding,
+            quantity = r.qty,
+            valueKrw = r.value,
+            priceKrw = r.priceKrw,
+            priceLocal = r.priceLocal,
+            currentWeight = if (total > 0) r.value / total else 0.0,
+            targetWeight = weight,
+        )
+        val singles = raws.filter { it.key !in groupOf }.map { row(it, (target.targets[it.key] ?: 0.0) / 100) }
+        // 자산군 줄: 평가금 = 묶인 종목 합, 묶인 종목은 줄 안에 (목표 = 자산군 목표 × 자산군 안 비율)
+        val groupRows = target.groups.map { g ->
+            val weight = (target.targets[g.key] ?: 0.0) / 100
+            val members = g.members.mapNotNull { k -> raws.firstOrNull { it.key == k } }.map { row(it, weight * g.ratioOf(it.key)) }
+            val value = members.sumOf { it.valueKrw }
             AllocationRow(
-                key = r.key,
-                name = r.name,
-                holding = r.holding,
-                quantity = r.qty,
-                valueKrw = r.value,
-                priceKrw = r.priceKrw,
-                priceLocal = r.priceLocal,
-                currentWeight = if (total > 0) r.value / total else 0.0,
-                targetWeight = (target.targets[r.key] ?: 0.0) / 100,
+                key = g.key,
+                name = g.name,
+                holding = null,
+                quantity = 0.0,
+                valueKrw = value,
+                priceKrw = null,
+                priceLocal = null,
+                currentWeight = if (total > 0) value / total else 0.0,
+                targetWeight = weight,
+                group = g,
+                members = members,
             )
-        }.sortedWith(compareByDescending<AllocationRow> { it.targetWeight }.thenByDescending { it.valueKrw })
+        }
+        val rows = (singles + groupRows).sortedWith(compareByDescending<AllocationRow> { it.targetWeight }.thenByDescending { it.valueKrw })
         return AllocationView(target, rows, total, missingPrice, included.sumOf { it.cash.toKrw(usdKrw) })
     }
 
@@ -242,7 +323,27 @@ object AllocationCalculator {
         val fractional = !row.isCash && (target.units[row.key] ?: 0.0) > 0
         val price = row.priceKrw?.takeIf { it > 0 && !row.isCash }
         val shares = price?.let { abs(amount) / it }?.let { if (fractional) it else Math.round(it).toDouble() }
-        return TradeSuggestion(row, amount, shares, fractional)
+        return TradeSuggestion(row, amount, shares, fractional, target.groupOf[row.key]?.name)
+    }
+
+    /** 자산군에서 살 수 있는 종목 줄 ("지금 매수 안 함" 제외). */
+    private fun buyable(target: AllocationTarget, group: AllocationRow): List<AllocationRow> =
+        group.members.filter { it.key !in target.noBuy }
+
+    /** 우선순위 매수 (v2.23): [amount] 를 우선 순서대로 그 종목 매수 단위로 최대한 사고, 남은 돈을 다음 순위로. (종목별 금액, 남은 돈). */
+    private fun priorityBuy(target: AllocationTarget, group: AllocationRow, amount: Double): Pair<Map<AllocationRow, Double>, Double> {
+        val byKey = buyable(target, group).associateBy { it.key }
+        var rest = amount
+        val out = linkedMapOf<AllocationRow, Double>()
+        for (k in group.group!!.ordered(group.group.buyOrder)) {
+            val r = byKey[k] ?: continue
+            val u = unitOf(target, r)
+            val buy = if (u == null) rest else floor(rest / u + 1e-9) * u
+            if (buy > 0) out[r] = buy
+            rest -= buy
+            if (rest <= 1e-9) break
+        }
+        return out to max(0.0, rest)
     }
 
     /**
@@ -261,7 +362,15 @@ object AllocationCalculator {
         if (amountKrw <= 0) return BuyPlan(emptyList(), 0.0)
         // 목표 합계는 "지금 매수 안 함" 종목까지 포함한 원래 목표 기준 (나머지 종목의 목표를 부풀리지 않는다)
         val targetSum = view.rows.sumOf { it.targetWeight }
-        val rows = view.rows.filter { it.targetWeight > 0 && it.key !in view.target.noBuy }
+        val target = view.target
+        // 자산군 (v2.23): 비율 방식은 묶인 종목을 낱개 종목(목표 = 자산군 목표 × 비율)으로 펼치고, 우선순위 방식은 자산군 하나로 산 뒤 나눈다
+        val rows = view.rows.flatMap { r ->
+            when {
+                !r.isGroup -> listOf(r)
+                r.group!!.buyBy == GroupMode.RATIO -> r.members
+                else -> listOf(r).filter { buyable(target, it).isNotEmpty() }
+            }
+        }.filter { it.targetWeight > 0 && it.key !in target.noBuy }
         val buySum = rows.sumOf { it.targetWeight }
         if (rows.isEmpty() || targetSum <= 0 || buySum <= 0) return BuyPlan(emptyList(), amountKrw, amountKrw, cashUsed)
         // 예수금이 이미 합계에 들어 있으면(비중에 포함) 옮겨도 합계는 그대로, 아니면 쓰는 예수금만큼 늘어난다
@@ -272,7 +381,11 @@ object AllocationCalculator {
         val ideal = rows.associateWith { max(0.0, level * goal(it) - valueOf(it)) }
         // 매수 단위로 내림 (단위를 모르면 그대로). 예수금은 "사고 남은 돈"이라 마지막에 남은 돈으로 정한다.
         val stocks = rows.filter { !it.isCash }
-        val units = stocks.associateWith { unitOf(view.target, it) }
+        // 우선순위 자산군의 단위 = 살 수 있는 종목 중 가장 작은 단위 (하나라도 단위를 모르면 내림하지 않음)
+        val units = stocks.associateWith { r ->
+            if (r.isGroup) buyable(target, r).map { unitOf(target, it) }.let { us -> if (us.any { it == null }) null else us.filterNotNull().minOrNull() }
+            else unitOf(target, r)
+        }
         val buys = stocks.associateWith { r ->
             val u = units.getValue(r)
             val raw = ideal.getValue(r)
@@ -309,7 +422,17 @@ object AllocationCalculator {
             leftover -= u
         }
         leftover = max(0.0, leftover)
-        val trades = stocks.map { suggestion(view.target, it, buys.getValue(it)) }.toMutableList()
+        val trades = mutableListOf<TradeSuggestion>()
+        stocks.forEach { r ->
+            if (r.isGroup) {
+                // 우선순위대로 나누고, 단위 때문에 못 쓴 돈은 남는 돈으로
+                val (split, rest) = priorityBuy(target, r, buys.getValue(r))
+                split.forEach { (m, a) -> trades += suggestion(target, m, a) }
+                leftover += rest
+            } else {
+                trades += suggestion(target, r, buys.getValue(r))
+            }
+        }
         // 예수금 목표가 있으면 남은 돈은 예수금으로 (그 경우 "남는 돈"은 0)
         if (cashRow != null) {
             trades += suggestion(view.target, cashRow, leftover)
@@ -344,13 +467,67 @@ object AllocationCalculator {
     fun rebalance(view: AllocationView, tax: TaxLimit? = null): RebalancePlan {
         val targetSum = view.rows.sumOf { it.targetWeight }
         if (targetSum <= 0) return RebalancePlan(emptyList(), null)
-        val amounts = view.rows
-            .filter { it.key !in view.target.noBuy }
-            .associateWith { r -> floorUnit(view.target, r, r.targetWeight / targetSum * view.totalKrw - r.valueKrw) }
-            .toMutableMap()
+        val amounts = mutableMapOf<AllocationRow, Double>()
+        view.rows.filter { it.key !in view.target.noBuy }.forEach { r ->
+            val delta = r.targetWeight / targetSum * view.totalKrw - r.valueKrw
+            if (r.isGroup) amounts += groupTrades(view.target, r, r.targetWeight / targetSum * view.totalKrw, delta)
+            else amounts[r] = floorUnit(view.target, r, delta)
+        }
         val result = tax?.let { limitOverseasGain(view, amounts, it) }
         val trades = amounts.map { (r, amount) -> suggestion(view.target, r, amount) }.filter { abs(it.amountKrw) >= 0.5 }
         return RebalancePlan(trades, result)
+    }
+
+    /**
+     * 자산군의 사고팔기 (v2.23): [delta] 가 + 면 매수 방식(비율: 비율 목표에 맞게 부족한 종목부터, 우선순위: 순서대로 최대한),
+     * − 면 매도 방식(비율: 팔 금액을 비율로 나누고 가진 것보다 많으면 다른 종목에서, 우선순위: 순서대로 가진 만큼). 종목별 매수 단위로 0 쪽 내림.
+     */
+    private fun groupTrades(target: AllocationTarget, row: AllocationRow, goal: Double, delta: Double): Map<AllocationRow, Double> {
+        val g = row.group!!
+        val members = row.members.filter { it.key !in target.noBuy }
+        if (members.isEmpty()) return emptyMap()
+        val out = linkedMapOf<AllocationRow, Double>()
+        if (delta >= 0) {
+            if (g.buyBy == GroupMode.RATIO) {
+                val items = members.filter { g.ratioOf(it.key) > 0 }
+                val level = fillLevel(items.map { max(1e-9, goal * g.ratioOf(it.key)) to it.valueKrw }, delta)
+                items.forEach { m -> out[m] = floorUnit(target, m, max(0.0, level * goal * g.ratioOf(m.key) - m.valueKrw)) }
+            } else {
+                out += priorityBuy(target, row, delta).first
+            }
+        } else {
+            val sell = -delta
+            if (g.sellBy == GroupMode.RATIO) {
+                // 비율로 나누되 가진 것보다 많으면 남은 종목에 다시 나눈다
+                val taken = members.associateWith { 0.0 }.toMutableMap()
+                var rest = sell
+                var guard = 0
+                while (rest > 0.5 && guard++ < members.size + 1) {
+                    val open = members.filter { g.ratioOf(it.key) > 0 && it.valueKrw - taken.getValue(it) > 0.5 }
+                    val ratioSum = open.sumOf { g.ratioOf(it.key) }
+                    if (open.isEmpty() || ratioSum <= 0) break
+                    var used = 0.0
+                    open.forEach { m ->
+                        val take = minOf(rest * g.ratioOf(m.key) / ratioSum, m.valueKrw - taken.getValue(m))
+                        taken[m] = taken.getValue(m) + take
+                        used += take
+                    }
+                    rest -= used
+                }
+                taken.forEach { (m, a) -> if (a > 0) out[m] = floorUnit(target, m, -a) }
+            } else {
+                val byKey = members.associateBy { it.key }
+                var rest = sell
+                for (k in g.ordered(g.sellOrder)) {
+                    val m = byKey[k] ?: continue
+                    if (rest <= 0.5) break
+                    val a = floorUnit(target, m, -minOf(rest, m.valueKrw))
+                    if (a < 0) out[m] = a
+                    rest += a
+                }
+            }
+        }
+        return out
     }
 
     /** 매수 단위로 0 쪽 내림 (단위를 모르면 그대로). */
