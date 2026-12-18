@@ -21,6 +21,10 @@ data class KisSyncResult(
     val inboundRecords: Int = 0,
     /** 주문 시각으로 순서를 바로잡은 기존 기록 수 (v2.12). */
     val reorderedRecords: Int = 0,
+    /** 체결 중에 불러와 수량·단가가 달랐던 기록을 한투 값으로 고친 수 (v2.25). */
+    val updatedRecords: Int = 0,
+    /** 해외 체결 내역 조회가 실패했는지 (v2.25: 이때는 마지막 불러온 날을 바꾸지 않는다). */
+    val overseasFailed: Boolean = false,
     /** 한투 원화 예수금 (D+2). */
     val brokerCashKrw: Double?,
     /** 한투 달러 예수금. */
@@ -74,17 +78,21 @@ class KisSyncService(
         records: List<Record>,
         startDate: LocalDate,
         lastSync: LocalDate?,
+        /** 처음부터 다시 맞추기 (v2.25): 시작일부터 체결 내역을 모두 다시 받는다 (초기 보유는 다시 만들지 않음). */
+        fromStart: Boolean = false,
     ): KisSyncResult {
         val today = LocalDate.now()
         val warnings = mutableListOf<String>()
-        val from = lastSync?.minusDays(3)?.let { maxOf(it, startDate) } ?: startDate
+        val from = if (fromStart) startDate else lastSync?.minusDays(3)?.let { maxOf(it, startDate) } ?: startDate
 
+        var overseasFailed = false
         val executions = buildList {
             addAll(kis.domesticExecutions(from, today))
             try {
                 addAll(kis.overseasExecutions(from, today))
             } catch (e: ApiException) {
                 warnings += "해외 체결 내역: ${e.message}"
+                overseasFailed = true
             }
         }
 
@@ -111,12 +119,19 @@ class KisSyncService(
         // 같은 날 계산 순서 = 주문 시각 (v2.12). 한투는 최신순으로 주므로 받은 순서를 쓰면 매수·매도가 뒤집힐 수 있다.
         val orderTimes = orderTimes(executions)
         val reordered = mutableMapOf<String, Long>()
+        // 체결 중에 불러와 수량·단가가 달라진 기록 → 한투 값으로 고친 기록 (v2.25)
+        val updated = mutableMapOf<String, Record>()
         for ((index, execution) in executions.withIndex().sortedBy { orderTimes[it.index] }) {
             val id = "kis_${execution.date.toString().replace("-", "")}_${execution.orderNo}_${execution.code}".sanitizeId()
             val createdAt = orderTimes[index]
             if (id in existingIds) {
-                // 이미 저장된 한투 기록은 입력 시각만 주문 시각으로 바로잡는다
-                records.firstOrNull { it.id == id }?.takeIf { it.createdAt != createdAt }?.let { reordered[id] = createdAt }
+                val saved = records.firstOrNull { it.id == id } ?: continue
+                if (abs(saved.quantity - execution.quantity) > QUANTITY_EPSILON || abs(saved.price - execution.price) > 1e-6) {
+                    updated[id] = saved.copy(quantity = execution.quantity, price = execution.price, createdAt = createdAt)
+                } else if (saved.createdAt != createdAt) {
+                    // 이미 저장된 한투 기록은 입력 시각만 주문 시각으로 바로잡는다
+                    reordered[id] = createdAt
+                }
                 continue
             }
             if (newRecords.any { it.id == id }) continue
@@ -143,7 +158,8 @@ class KisSyncService(
             )
         }
         reordered.forEach { (id, createdAt) -> repository.setRecordCreatedAt(id, createdAt) }
-        val current = records.map { r -> reordered[r.id]?.let { r.copy(createdAt = it) } ?: r }
+        updated.values.forEach { repository.saveRecord(it) }
+        val current = records.map { r -> updated[r.id] ?: reordered[r.id]?.let { r.copy(createdAt = it) } ?: r }
 
         // 체결 내역에 없는 입고 (이벤트·이전 등, v2.12): 보유 수량이 모자란 한투 매도 중 같은 날 뒤에 매수가 없는 것 → 그 앞에 0원 입고
         var inbound = 0
@@ -242,14 +258,43 @@ class KisSyncService(
         }
         val balanceKeys = (domesticBalance.holdings + overseasBalance?.holdings.orEmpty())
             .map { MarketKeys.key(it.market, it.code) }.toSet()
+        // 한투 잔고에 없는 종목(전량 매도)인데 앱에 수량이 남았으면 0주로 맞춘다 (v2.25, 예전에는 안내만 해서 차이가 남았다)
         accountHoldings.filter { it.code.isNotBlank() && MarketKeys.key(it.market, it.code) !in balanceKeys }.forEach { holding ->
-            val quantity = PortfolioCalculator.position(holding, (current + newRecords).filter { it.holdingId == holding.id }).quantity
-            if (quantity > QUANTITY_EPSILON && (holding.market == Market.KR || overseasBalance != null)) {
-                warnings += "${holding.name}: 한투 잔고에는 없는데 앱에는 ${quantity}주가 있습니다. 기록을 확인하세요."
+            if (holding.market != Market.KR && overseasBalance == null) return@forEach
+            val adjustId = "kis_adj_${todayKey}_${holding.id}".sanitizeId()
+            val related = (current + newRecords).filter { it.holdingId == holding.id && it.id != adjustId }
+            val position = PortfolioCalculator.position(holding, related)
+            if (position.quantity <= QUANTITY_EPSILON) return@forEach
+            if (lastSync == null) {
+                warnings += "${holding.name}: 한투 잔고에는 없는데 앱에는 ${position.quantity}주가 있습니다. 기록을 확인하세요."
+                return@forEach
             }
+            // 단가 = 그 종목의 마지막 한투 매도 단가 (없으면 앱 평균단가 → 이 매도로는 손익이 생기지 않음)
+            val lastSell = related.filter { it.type == RecordType.SELL && it.externalId?.startsWith("KIS:") == true }
+                .maxWithOrNull(compareBy({ it.date }, { it.createdAt }))
+            newRecords += Record(
+                id = adjustId,
+                accountId = account.id,
+                type = RecordType.SELL,
+                date = today,
+                holdingId = holding.id,
+                quantity = position.quantity,
+                price = lastSell?.price?.takeIf { it > 0 } ?: position.averagePrice,
+                externalId = "KIS:adjust",
+                memo = "한투 잔고 기준 수량 맞춤 (전량 매도·누락 체결)",
+                createdAt = System.currentTimeMillis(),
+            )
+            quantityAdjustments++
         }
 
         newRecords.forEach { repository.saveRecord(it) }
+        // 오늘 만든 수량 맞춤이 더는 필요 없으면 지운다 (예: 처음부터 다시 맞추기로 실제 기록이 고쳐짐, v2.25).
+        // 해외 잔고를 받지 못했으면 해외 종목은 건드리지 않는다.
+        val byId = accountHoldings.associateBy { it.id }
+        records.filter { r ->
+            r.accountId == account.id && r.id.startsWith("kis_adj_${todayKey}_") && newRecords.none { it.id == r.id } &&
+                byId[r.holdingId]?.let { it.market == Market.KR || overseasBalance != null } == true
+        }.forEach { repository.deleteRecord(it.id) }
 
         // 예전 버전이 자동으로 만든 예수금 조정 기록은 지운다 (예수금은 이제 한투 값을 그대로 쓴다).
         val legacyCashAdjustments = records.filter { it.accountId == account.id && it.externalId == "KIS:cash" }
@@ -259,6 +304,8 @@ class KisSyncService(
             importedTrades = newRecords.count { it.externalId?.startsWith("KIS:") == true && it.externalId !in setOf("KIS:init", "KIS:adjust", "KIS:in") },
             inboundRecords = inbound,
             reorderedRecords = reordered.size,
+            updatedRecords = updated.size,
+            overseasFailed = overseasFailed,
             createdHoldings = createdHoldings,
             initialPositions = initialPositions,
             quantityAdjustments = quantityAdjustments,

@@ -383,7 +383,10 @@ class PortfolioViewModel(application: Application, uid: String) : AndroidViewMod
     fun saveKisLink(accountNo: String, product: String, linkedAccountId: String?, syncStart: LocalDate) =
         api.saveKisLink(accountNo, product, linkedAccountId, syncStart)
 
-    fun syncKisAccount() {
+    /** 처음부터 다시 맞추기 (v2.25): 시작일부터 체결 내역을 모두 다시 받아 달라진 기록을 고치고 잔고와 맞춘다. */
+    fun resyncKisAccountFromStart() = syncKisAccount(fromStart = true)
+
+    fun syncKisAccount(fromStart: Boolean = false) {
         val current = data.value ?: return
         val status = apiStatus.value
         val account = status.linkedAccountId?.let { current.account(it) }
@@ -395,8 +398,10 @@ class PortfolioViewModel(application: Application, uid: String) : AndroidViewMod
         _syncing.value = true
         viewModelScope.launch {
             _message.value = try {
-                val result = syncService.sync(account, current.holdings, current.records, status.syncStart, status.lastSync)
-                api.markSynced()
+                // 처음부터 다시 맞추기는 이미 연결한 계좌에서만 (처음 연결이면 보통 불러오기와 같음)
+                val result = syncService.sync(account, current.holdings, current.records, status.syncStart, status.lastSync, fromStart && status.lastSync != null)
+                // 해외 체결 조회가 실패했으면 마지막 불러온 날을 바꾸지 않는다 (다음에 그 기간을 다시 받게, v2.25)
+                if (!result.overseasFailed) api.markSynced()
                 result.currentPrices.forEach { (key, price) -> marketRepository.saveLatest(key, price, persist = false) }
                 saveBrokerCash(account.id, result.brokerCashKrw, result.brokerCashUsd)
                 buildString {
@@ -406,6 +411,8 @@ class PortfolioViewModel(application: Application, uid: String) : AndroidViewMod
                     if (result.quantityAdjustments > 0) append(" 잔고 기준 수량 맞춤 ${result.quantityAdjustments}건.")
                     if (result.inboundRecords > 0) append(" 체결 내역에 없는 입고 ${result.inboundRecords}건 (단가 0원, 기록에서 고칠 수 있음).")
                     if (result.reorderedRecords > 0) append(" 주문 시각으로 순서를 바로잡은 기록 ${result.reorderedRecords}건.")
+                    if (result.updatedRecords > 0) append(" 체결 중에 불러와 수량·단가가 달랐던 기록 ${result.updatedRecords}건을 한투 값으로 고쳤습니다.")
+                    if (result.overseasFailed) append("\n해외 체결 내역을 받지 못해 마지막 불러온 날은 그대로 두었습니다 (다음에 다시 받음).")
                     if (result.removedCashAdjustments > 0) {
                         append(" 예전에 자동으로 만든 예수금 조정 ${result.removedCashAdjustments}건을 지웠습니다.")
                     }

@@ -325,6 +325,31 @@ private fun KisLinkCard(
             ) { Text("지금 불러오기") }
             if (syncing) CircularProgressIndicator(Modifier.padding(start = 12.dp).size(20.dp), strokeWidth = 2.dp)
         }
+        // 처음부터 다시 맞추기 (v2.25): 체결 중에 불러와 수량이 틀린 오래된 기록까지 고친다
+        if (status.lastSync != null) {
+            var confirmResync by rememberSaveable { mutableStateOf(false) }
+            TextButton(
+                onClick = { confirmResync = true },
+                enabled = !syncing && status.hasKis && status.linkedAccountId != null && !status.linkedAccountNo.isNullOrBlank(),
+            ) { Text("처음부터 다시 맞추기") }
+            Text(
+                "불러오기 시작일부터 체결 내역을 모두 다시 받아, 체결 중에 불러와 수량·단가가 틀린 기록을 고치고 잔고와 맞춥니다. 기간이 길면 시간이 걸립니다.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (confirmResync) {
+                ConfirmDialog(
+                    title = "처음부터 다시 맞추기",
+                    text = "시작일(${status.syncStart?.let { formatDate(it) }.orEmpty()})부터 한투 체결 내역을 모두 다시 받습니다. 직접 단 메모는 그대로입니다.",
+                    confirmLabel = "다시 맞추기",
+                    onConfirm = {
+                        confirmResync = false
+                        viewModel.resyncKisAccountFromStart()
+                    },
+                    onDismiss = { confirmResync = false },
+                )
+            }
+        }
     }
 }
 
