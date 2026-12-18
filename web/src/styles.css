@@ -676,3 +676,7 @@ a.today-tile:hover { text-decoration: none; filter: brightness(0.95); }
 .text-button.danger { color: var(--error); }
 .align-end { align-self: flex-end; }
 .group-members { display: flex; flex-direction: column; gap: 2px; padding: 0 0 6px 16px; }
+
+/* 비중 계좌 간 이체 묶음 (v2.24) */
+.buy-in { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.pool-head { margin-top: 8px; font-weight: 700; }

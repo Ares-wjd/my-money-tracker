@@ -50,6 +50,10 @@ export function AllocationForm({ existing, onClose, onSaved }: { existing: Alloc
   const [addPrice, setAddPrice] = useState('');
   // 자산군 (v2.23): 여러 종목을 묶어 목표 하나로
   const [groups, setGroups] = useState<AllocationGroup[]>(existing?.groups ?? []);
+  // 계좌 간 이체 묶음 (v2.24): 끄면 계좌마다 묶음 번호, 종목마다 살 수 있는 계좌
+  const [allTransfer, setAllTransfer] = useState(Object.keys(existing?.pools ?? {}).length === 0);
+  const [poolNumbers, setPoolNumbers] = useState<{ [id: string]: number }>(existing?.pools ?? {});
+  const [buyIn, setBuyIn] = useState<{ [key: string]: string[] }>(existing?.buyIn ?? {});
 
   // 대상 계좌의 종목 (같은 종목은 하나로, 0주 포함)
   const items = new Map<string, string>();
@@ -69,6 +73,17 @@ export function AllocationForm({ existing, onClose, onSaved }: { existing: Alloc
   const stockKeys = keys.filter((k) => k !== CASH_KEY);
 
   const isExcluded = (k: string) => excluded.includes(k);
+  // 이체 묶음을 나눴는지 (대상 계좌 2개 이상, 묶음이 둘 이상)
+  const split = !allTransfer && accountIds.length > 1 && new Set(accountIds.map((id) => poolNumbers[id] ?? 0)).size > 1;
+  // 종목을 살 수 있는 계좌의 기본값 = 그 종목이 등록된 대상 계좌
+  const defaultBuy = (k: string) => [...new Set(data.holdings.filter((h) => accountIds.includes(h.accountId) && keyOf(h) === k).map((h) => h.accountId))];
+  const buyAccounts = (k: string) => buyIn[k]?.filter((a) => accountIds.includes(a)) ?? defaultBuy(k);
+  const targetAccounts = data.accounts.filter((a) => accountIds.includes(a.id));
+  const toggleAllTransfer = (on: boolean) => {
+    // 끄면 계좌마다 다른 묶음으로 시작
+    if (!on) setPoolNumbers(Object.fromEntries(targetAccounts.map((a, i) => [a.id, i + 1])));
+    setAllTransfer(on);
+  };
   // 자산군에 묶인 종목 → 자산군 (묶인 종목은 따로 목표가 없다)
   const memberOf = new Map(groups.flatMap((g) => g.members.filter((k) => items.has(k) && !isExcluded(k)).map((k) => [k, g] as const)));
   const percent = (k: string) => (isExcluded(k) ? 0 : parseDecimal(texts[k] ?? '') ?? 0);
@@ -101,7 +116,9 @@ export function AllocationForm({ existing, onClose, onSaved }: { existing: Alloc
       : groups.some((g) => g.members.filter((k) => memberOf.has(k)).length < 2) ? '자산군에는 종목을 2개 이상 묶으세요.'
         : groups.some((g) => Object.values(g.ratios).some((v) => v > 0) && !groupHasRatios(g)) ? '자산군 안 비율은 합계 100% 로 넣으세요 (안 쓰면 모두 비우기).'
           : groups.some((g) => (g.buyMode === 'RATIO' || g.sellMode === 'RATIO') && !groupHasRatios(g)) ? '비율 방식을 쓰려면 자산군 안 비율을 넣으세요.'
-            : null;
+            : split && stockKeys.some((k) => !isExcluded(k) && (percent(k) > 0 || memberOf.has(k)) && buyAccounts(k).length === 0)
+              ? `살 수 있는 계좌를 고르세요: ${items.get(stockKeys.find((k) => !isExcluded(k) && (percent(k) > 0 || memberOf.has(k)) && buyAccounts(k).length === 0)!)}`
+              : null;
   const invalidUnit = stockKeys.some((k) => badNumber(unitTexts[k]) || badNumber(priceTexts[k]));
 
   const problem =
@@ -175,6 +192,16 @@ export function AllocationForm({ existing, onClose, onSaved }: { existing: Alloc
       prices: numbers(priceTexts, (k) => !held.has(k) && items.has(k)),
       units: numbers(unitTexts, (k) => items.has(k)),
       noBuy: noBuy.filter((k) => items.has(k) && !excluded.includes(k)),
+      // 계좌 간 이체 묶음 (v2.24): 나눴을 때만, 살 수 있는 계좌는 기본값과 다를 때만
+      pools: split ? Object.fromEntries(accountIds.map((id) => [id, poolNumbers[id] ?? 0])) : {},
+      buyIn: split
+        ? Object.fromEntries(
+            stockKeys
+              .filter((k) => !isExcluded(k))
+              .map((k) => [k, [...buyAccounts(k)].sort()] as const)
+              .filter(([k, v]) => v.join(',') !== [...defaultBuy(k)].sort().join(',')),
+          )
+        : {},
       // 자산군: 지금 목록에 있고 제외하지 않은 종목만, 비율·순서도 그 종목만
       groups: groups.map((g) => {
         const members = g.members.filter((k) => memberOf.has(k));
@@ -204,6 +231,31 @@ export function AllocationForm({ existing, onClose, onSaved }: { existing: Alloc
           </label>
         ))}
       </div>
+      {accountIds.length > 1 && (
+        <div className="sub-card">
+          <label className="check">
+            <input type="checkbox" checked={allTransfer} onChange={(e) => toggleAllTransfer(e.target.checked)} />
+            모든 대상 계좌끼리 이체 가능
+          </label>
+          {!allTransfer && (
+            <>
+              <span className="field-hint">같은 묶음 계좌끼리만 돈을 옮길 수 있다고 보고 계산합니다 (예: 일반 계좌 둘 = 묶음 1, ISA = 묶음 2). 종목은 아래에서 고른 계좌에서만 삽니다.</span>
+              {targetAccounts.map((a) => (
+                <div key={a.id} className="target-row">
+                  <span>{a.name}</span>
+                  <div className="choices" role="radiogroup" aria-label={`${a.name} 이체 묶음`}>
+                    {accountIds.map((_, i) => (
+                      <button type="button" key={i} role="radio" aria-checked={poolNumbers[a.id] === i + 1} className={poolNumbers[a.id] === i + 1 ? 'choice on' : 'choice'} onClick={() => setPoolNumbers({ ...poolNumbers, [a.id]: i + 1 })}>
+                        묶음 {i + 1}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+      )}
       <label className="check">
         <input type="checkbox" checked={includeCash} onChange={(e) => setIncludeCash(e.target.checked)} />
         예수금도 비중에 넣기
@@ -312,6 +364,22 @@ export function AllocationForm({ existing, onClose, onSaved }: { existing: Alloc
                     <input type="checkbox" checked={noBuy.includes(k)} onChange={() => setNoBuy(noBuy.includes(k) ? noBuy.filter((x) => x !== k) : [...noBuy, k])} />
                     지금 매수 안 함
                   </label>
+                  {split && (
+                    // 이체 묶음을 나눴으면 살 수 있는 계좌 (기본: 그 종목이 있는 계좌)
+                    <span className="buy-in">
+                      살 계좌
+                      {targetAccounts.map((a) => {
+                        const chosen = buyAccounts(k);
+                        const on = chosen.includes(a.id);
+                        return (
+                          <label key={a.id} className="check small">
+                            <input type="checkbox" checked={on} onChange={() => setBuyIn({ ...buyIn, [k]: on ? chosen.filter((x) => x !== a.id) : [...chosen, a.id] })} />
+                            {a.name}
+                          </label>
+                        );
+                      })}
+                    </span>
+                  )}
                   {isCodeless(k) && relinkTargets.length > 0 && (
                     <select aria-label={`${label} 계좌 종목으로 바꾸기`} value="" onChange={(e) => e.target.value && relink(k, e.target.value)}>
                       <option value="">계좌 종목으로 바꾸기…</option>

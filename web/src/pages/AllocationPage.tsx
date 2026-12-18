@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Card, PlaceholderBadge, TickerBadge, Warning } from '../components/ui';
 import { WonField } from '../components/form';
-import { allocationView, buyOnly, groupHasRatios, groupRatio, isCodeless, isHighlighted, keyOf, rebalance, toleranceLabel, toleranceRange, type AllocationRow, type AllocationView, type TradeSuggestion } from '../core/allocation';
+import { allocationView, buyOnly, groupHasRatios, isSplit, type BuyPlan, groupRatio, isCodeless, isHighlighted, keyOf, rebalance, toleranceLabel, toleranceRange, type AllocationRow, type AllocationView, type TradeSuggestion } from '../core/allocation';
 import { decimal, manwon, parseDecimal, signedWon, usd, won } from '../core/format';
 import { today } from '../core/dates';
 import { tradeUsdKrw } from '../core/market';
@@ -193,12 +193,24 @@ function tradeText(s: TradeSuggestion, usdKrw: number | null): string {
   return parts.join(' · ');
 }
 
+/** 계산기 한 줄: 종목(자산군에 묶였으면 "금 · KRX 금현물")과 금액·주 수. */
+function TradeRow({ s, usdKrw, prefix }: { s: TradeSuggestion; usdKrw: number | null; prefix: string }) {
+  return (
+    <div className="row">
+      <span>{s.row.isCash ? '예수금으로 남김' : s.groupName ? `${s.groupName} · ${s.row.name}` : s.row.name}</span>
+      <strong>{prefix}{tradeText(s, usdKrw)}</strong>
+    </div>
+  );
+}
+
 export function AllocationPage() {
   const data = useAppData();
   const [editing, setEditing] = useState<{ existing: AllocationTarget | null } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(() => read(SELECTED_KEY));
   const [ring, setRing] = useState<Ring>(() => (RINGS as readonly string[]).includes(read(RING_KEY) ?? '') ? (read(RING_KEY) as Ring) : 'compare');
   const [amountText, setAmountText] = useState('');
+  // 이체 묶음을 나눴을 때 (v2.24): 묶음 번호 → 넣을 돈
+  const [poolTexts, setPoolTexts] = useState<{ [pool: number]: string }>({});
   const [showRebalance, setShowRebalance] = useState(false);
   // 현재 예수금도 함께 쓰기 (기본 켬, 이 브라우저에 기억)
   const [useCash, setUseCash] = useState(() => read(USE_CASH_KEY) !== 'off');
@@ -211,7 +223,11 @@ export function AllocationPage() {
   };
   const view = selected ? allocationView(selected, data.summary.accounts, data.usdKrw) : null;
   const amount = parseDecimal(amountText) ?? 0;
-  const plan = view ? buyOnly(view, amount, useCash) : { trades: [], leftoverKrw: 0, poolKrw: 0, cashUsedKrw: 0 };
+  const split = view !== null && isSplit(view);
+  const pools = view?.pools ?? [];
+  const poolInputs = new Map(pools.map((p) => [p.id, parseDecimal(poolTexts[p.id] ?? '') ?? 0]));
+  const input = split ? [...poolInputs.values()].reduce((s, v) => s + v, 0) : amount;
+  const plan: BuyPlan = view ? buyOnly(view, amount, useCash, poolInputs) : { trades: [], leftoverKrw: 0, poolKrw: 0, cashUsedKrw: 0 };
   const buys = plan.trades;
   // 사고팔기: 해외 매도의 실현이익이 올해 양도세 한도(240만원)를 넘지 않게
   const day = today();
@@ -354,7 +370,14 @@ export function AllocationPage() {
 
           <Card title="매수 계산기">
             <p className="muted small">넣을 돈을 입력하면, 팔지 않고 사기만 해서 목표에 가장 가까워지도록 종목별로 얼마를 살지 알려 드립니다. 목표 대비 덜 채운(상대적으로 더 부족한) 종목부터 삽니다. 매수 단위(1주 또는 금액 단위)에 맞춰 내림하고, 남은 돈도 덜 채운 종목부터 더 삽니다. 계좌에 없는 종목은 현재가를 넣어야 주 수가 나옵니다.</p>
-            <WonField label="이번에 넣을 돈" value={amountText} onChange={setAmountText} preview={manwon} quick />
+            {split ? (
+              // 계좌 사이에 옮길 수 없으면 묶음마다 넣을 돈 (v2.24)
+              pools.map((p) => (
+                <WonField key={p.id} label={`${p.label}에 넣을 돈`} value={poolTexts[p.id] ?? ''} onChange={(v) => setPoolTexts({ ...poolTexts, [p.id]: v })} preview={manwon} quick />
+              ))
+            ) : (
+              <WonField label="이번에 넣을 돈" value={amountText} onChange={setAmountText} preview={manwon} quick />
+            )}
             {view.cashKrw > 0 && (
               <label className="check small">
                 <input
@@ -370,20 +393,34 @@ export function AllocationPage() {
             )}
             {plan.poolKrw > 0 && plan.cashUsedKrw > 0 && (
               <p className="muted small">
-                사용할 돈: 넣을 돈 {won(amount)} + 예수금 {won(plan.cashUsedKrw)} = <strong>{won(plan.poolKrw)}</strong>
+                사용할 돈: 넣을 돈 {won(input)} + 예수금 {won(plan.cashUsedKrw)} = <strong>{won(plan.poolKrw)}</strong>
               </p>
             )}
             {plan.poolKrw > 0 && buys.length === 0 && <p className="muted small">목표 비중이 있는 종목이 없습니다.</p>}
-            {buys.map((s) => (
-              <div key={s.row.key} className="row">
-                <span>{s.row.isCash ? '예수금으로 남김' : s.groupName ? `${s.groupName} · ${s.row.name}` : s.row.name}</span>
-                <strong>{tradeText(s, data.usdKrw)}</strong>
-              </div>
-            ))}
+            {split
+              ? // 묶음별로 나눠서 (v2.24)
+                pools.map((p) => {
+                  const lines = buys.filter((s) => s.pool === p.id);
+                  const left = plan.leftoverByPool?.get(p.id) ?? 0;
+                  if (lines.length === 0 && left < 1) return null;
+                  return (
+                    <div key={p.id}>
+                      <div className="pool-head">{p.label}</div>
+                      {lines.map((s) => <TradeRow key={s.row.key} s={s} usdKrw={data.usdKrw} prefix="" />)}
+                      {left >= 1 && (
+                        <div className="row muted">
+                          <span>남는 돈</span>
+                          <span>{won(left)}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              : buys.map((s) => <TradeRow key={s.row.key} s={s} usdKrw={data.usdKrw} prefix="" />)}
             {selected.noBuy.length > 0 && (
               <p className="muted small">지금 매수 안 함: {selected.noBuy.map((k) => view.rows.find((r) => r.key === k)?.name ?? excludedName(k, data.holdings)).join(', ')}</p>
             )}
-            {plan.poolKrw > 0 && plan.leftoverKrw >= 1 && (
+            {!split && plan.poolKrw > 0 && plan.leftoverKrw >= 1 && (
               <div className="row muted">
                 <span>남는 돈 (매수 단위 때문에)</span>
                 <span>{won(plan.leftoverKrw)}</span>
@@ -396,12 +433,33 @@ export function AllocationPage() {
               (trades.length === 0 ? (
                 <p className="muted small">이미 목표와 같습니다.</p>
               ) : (
-                trades.map((s) => (
-                  <div key={s.row.key} className="row">
-                    <span>{s.groupName ? `${s.groupName} · ${s.row.name}` : s.row.name}</span>
-                    <strong>{s.amountKrw > 0 ? '사기 ' : '팔기 '}{tradeText(s, data.usdKrw)}</strong>
-                  </div>
-                ))
+                split ? (
+                  // 묶음별로 나눠서, 계좌 사이에 옮길 수 없어 남는 차이도 (v2.24)
+                  <>
+                    {pools.map((p) => {
+                      const lines = trades.filter((s) => s.pool === p.id);
+                      const left = rebalancePlan.leftoverByPool?.get(p.id) ?? 0;
+                      if (lines.length === 0 && left < 1) return null;
+                      return (
+                        <div key={p.id}>
+                          <div className="pool-head">{p.label}</div>
+                          {lines.map((s) => <TradeRow key={`${s.row.key}-${s.amountKrw > 0}`} s={s} usdKrw={data.usdKrw} prefix={s.amountKrw > 0 ? '사기 ' : '팔기 '} />)}
+                          {left >= 1 && (
+                            <div className="row muted">
+                              <span>쓰지 못하고 남는 돈</span>
+                              <span>{won(left)}</span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                    {(rebalancePlan.unfilled ?? []).length > 0 && (
+                      <p className="muted small">계좌 사이에 옮길 수 없어 남는 차이: {rebalancePlan.unfilled!.map(([r, a]) => `${r.name} ${won(a)} 덜 삼`).join(', ')}</p>
+                    )}
+                  </>
+                ) : (
+                  trades.map((s) => <TradeRow key={s.row.key} s={s} usdKrw={data.usdKrw} prefix={s.amountKrw > 0 ? '사기 ' : '팔기 '} />)
+                )
               ))}
             {showRebalance && showTax && tax && (
               <div className="sub-card">

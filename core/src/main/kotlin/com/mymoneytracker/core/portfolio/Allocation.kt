@@ -37,7 +37,15 @@ data class AllocationTarget(
     val upper: ToleranceRule? = null,
     /** 자산군 (v2.23): 여러 종목을 묶어 목표 하나로. 목표는 [targets] 의 [AllocationGroup.key]. */
     val groups: List<AllocationGroup> = emptyList(),
+    /** 계좌 간 이체 묶음 (v2.24): 계좌 id → 묶음 번호. 비어 있으면 모든 대상 계좌가 한 묶음 (서로 이체 가능). */
+    val pools: Map<String, Int> = emptyMap(),
+    /** 살 수 있는 계좌를 기본값(그 종목이 등록된 대상 계좌)과 다르게 정한 종목 (v2.24): 종목 키 → 계좌 id. */
+    val buyIn: Map<String, List<String>> = emptyMap(),
 ) {
+    /** 계좌의 이체 묶음 번호 (묶음을 나누지 않았으면 모두 0, 나눴는데 빠진 계좌는 혼자 한 묶음). */
+    fun poolOf(accountId: String): Int =
+        if (pools.isEmpty()) 0 else pools[accountId] ?: (-1 - accountIds.indexOf(accountId).coerceAtLeast(0))
+
     /** 자산군에 묶인 종목 키 → 자산군. */
     val groupOf: Map<String, AllocationGroup> get() = groups.flatMap { g -> g.members.map { it to g } }.toMap()
 
@@ -115,8 +123,18 @@ data class AllocationRow(
     val group: AllocationGroup? = null,
     /** 자산군 줄의 묶인 종목 줄 (목표는 자산군 목표 × 자산군 안 비율, 비율이 없으면 0). */
     val members: List<AllocationRow> = emptyList(),
+    /** 계좌별 평가금 (v2.24, 이체 묶음별 매도용). */
+    val valueByAccount: Map<String, Double> = emptyMap(),
+    /** 이 종목을 살 수 있는 대상 계좌 (v2.24). 자산군 줄은 묶인 종목 중 하나라도 살 수 있는 계좌. */
+    val buyAccounts: Set<String> = emptySet(),
 ) {
     val isGroup: Boolean get() = group != null
+
+    /** 이체 묶음 [pool] 에서 살 수 있는지 (예수금은 어느 묶음이든). */
+    fun canBuyIn(pool: AllocationPool): Boolean = isCash || buyAccounts.any { it in pool.accountIds }
+
+    /** 이체 묶음 [pool] 계좌들의 평가금. */
+    fun valueIn(pool: AllocationPool): Double = pool.accountIds.sumOf { valueByAccount[it] ?: 0.0 }
 
     /** 실제 − 목표 (%p). */
     val diffPoints: Double get() = (currentWeight - targetWeight) * 100
@@ -127,6 +145,9 @@ data class AllocationRow(
         key.startsWith(AllocationCalculator.US_PREFIX) || key.startsWith(AllocationCalculator.MANUAL_US_PREFIX)
 }
 
+/** 계좌 간 이체 묶음 (v2.24): 묶음 번호, 계좌 id, 화면 이름(계좌 이름들), 그 계좌들의 예수금(원화). */
+data class AllocationPool(val id: Int, val accountIds: List<String>, val label: String, val cashKrw: Double)
+
 data class AllocationView(
     val target: AllocationTarget,
     /** 목표가 큰 순, 같으면 평가금이 큰 순. */
@@ -136,7 +157,12 @@ data class AllocationView(
     val missingPrice: Boolean,
     /** 대상 계좌들의 현재 예수금 (원화, 달러는 환율로). 비중에 넣지 않아도 계산기에서 쓸 수 있다. */
     val cashKrw: Double = 0.0,
+    /** 계좌 간 이체 묶음 (v2.24). 묶음을 나누지 않았으면 하나. */
+    val pools: List<AllocationPool> = emptyList(),
 ) {
+    /** 이체 묶음이 둘 이상인지 (계좌 사이에 돈을 옮길 수 없는 계산). */
+    val split: Boolean get() = pools.size > 1
+
     /** 하단 허용 편차 (%p): min(A, W × R). 쓰는 기준이 없으면 null. */
     fun lowerBand(row: AllocationRow): Double? = target.lower.band(row.targetWeight * 100)
 
@@ -171,6 +197,8 @@ data class TradeSuggestion(
     val fractional: Boolean = false,
     /** 자산군에 묶인 종목이면 그 자산군 이름 (v2.23, 계산기에서 자산군 아래에 보여줌). */
     val groupName: String? = null,
+    /** 이체 묶음을 나눴을 때 사고팔 묶음 번호 (v2.24). */
+    val pool: Int? = null,
 )
 
 /**
@@ -196,10 +224,24 @@ data class TaxResult(
 }
 
 /** 사고팔기 결과. [tax] 는 양도세 한도를 적용했을 때만. */
-data class RebalancePlan(val trades: List<TradeSuggestion>, val tax: TaxResult?)
+data class RebalancePlan(
+    val trades: List<TradeSuggestion>,
+    val tax: TaxResult?,
+    /** 이체 묶음을 나눴을 때 (v2.24): 계좌 사이에 옮길 수 없어 다 채우지 못한 종목과 그 금액(원). */
+    val unfilled: List<Pair<AllocationRow, Double>> = emptyList(),
+    /** 이체 묶음을 나눴을 때: 묶음별로 쓰지 못하고 남는 돈. */
+    val leftoverByPool: Map<Int, Double> = emptyMap(),
+)
 
 /** 매수 계산기 결과: 종목별 살 금액, 단위 때문에 남는 돈, 계산에 쓴 돈(넣을 돈 + 쓴 예수금)과 그중 예수금. */
-data class BuyPlan(val trades: List<TradeSuggestion>, val leftoverKrw: Double, val poolKrw: Double = 0.0, val cashUsedKrw: Double = 0.0)
+data class BuyPlan(
+    val trades: List<TradeSuggestion>,
+    val leftoverKrw: Double,
+    val poolKrw: Double = 0.0,
+    val cashUsedKrw: Double = 0.0,
+    /** 이체 묶음을 나눴을 때 (v2.24): 묶음별 남는 돈. */
+    val leftoverByPool: Map<Int, Double> = emptyMap(),
+)
 
 object AllocationCalculator {
     /** 5/25 룰: 절대 5%p, 상대 25%. */
@@ -244,7 +286,17 @@ object AllocationCalculator {
         val byKey = included.flatMap { it.holdings }.groupBy { keyOf(it.holding) }.filterKeys { it !in target.excluded }
         var missingPrice = false
 
-        data class Raw(val key: String, val name: String, val holding: Holding?, val qty: Double, val value: Double, val priceKrw: Double?, val priceLocal: Double?)
+        data class Raw(
+            val key: String,
+            val name: String,
+            val holding: Holding?,
+            val qty: Double,
+            val value: Double,
+            val priceKrw: Double?,
+            val priceLocal: Double?,
+            val byAccount: Map<String, Double> = emptyMap(),
+            val accounts: Set<String> = emptySet(),
+        )
 
         val groupOf = target.groupOf
         val raws = mutableListOf<Raw>()
@@ -258,11 +310,12 @@ object AllocationCalculator {
             val sample = valuations.maxByOrNull { it.position.quantity }!!
             val local = sample.price?.price
             val fx = if (sample.holding.currency == Currency.USD) usdKrw else 1.0
-            raws += Raw(key, sample.holding.name, sample.holding, qty, value, local?.let { p -> fx?.let { p * it } }, local)
+            val byAccount = valuations.groupBy { it.holding.accountId }.mapValues { (_, vs) -> vs.sumOf { it.marketValueKrw ?: 0.0 } }
+            raws += Raw(key, sample.holding.name, sample.holding, qty, value, local?.let { p -> fx?.let { p * it } }, local, byAccount, byAccount.keys)
         }
         if (target.includeCash) {
             val cash = included.sumOf { it.cash.toKrw(usdKrw) }
-            raws += Raw(CASH, "예수금", null, 0.0, cash, null, null)
+            raws += Raw(CASH, "예수금", null, 0.0, cash, null, null, included.associate { it.account.id to it.cash.toKrw(usdKrw) })
         }
         // 목표에는 있는데 대상 계좌에 종목이 없는 키 (종목을 지웠거나 계좌를 뺐을 때)
         // 자산군에 묶인 종목도 계좌에 없으면 같은 방법으로 (직접 추가한 종목)
@@ -277,6 +330,8 @@ object AllocationCalculator {
         }
 
         val total = raws.sumOf { it.value }
+        // 살 수 있는 계좌: 정했으면 그 계좌, 아니면 그 종목이 등록된 대상 계좌 (v2.24)
+        fun buyAccountsOf(r: Raw): Set<String> = target.buyIn[r.key]?.filter { it in target.accountIds }?.toSet() ?: r.accounts
         fun row(r: Raw, weight: Double) = AllocationRow(
             key = r.key,
             name = r.name,
@@ -287,6 +342,8 @@ object AllocationCalculator {
             priceLocal = r.priceLocal,
             currentWeight = if (total > 0) r.value / total else 0.0,
             targetWeight = weight,
+            valueByAccount = r.byAccount,
+            buyAccounts = buyAccountsOf(r),
         )
         val singles = raws.filter { it.key !in groupOf }.map { row(it, (target.targets[it.key] ?: 0.0) / 100) }
         // 자산군 줄: 평가금 = 묶인 종목 합, 묶인 종목은 줄 안에 (목표 = 자산군 목표 × 자산군 안 비율)
@@ -306,10 +363,17 @@ object AllocationCalculator {
                 targetWeight = weight,
                 group = g,
                 members = members,
+                valueByAccount = members.flatMap { it.valueByAccount.entries }.groupBy({ it.key }, { it.value }).mapValues { it.value.sum() },
+                buyAccounts = members.flatMap { it.buyAccounts }.toSet(),
             )
         }
         val rows = (singles + groupRows).sortedWith(compareByDescending<AllocationRow> { it.targetWeight }.thenByDescending { it.valueKrw })
-        return AllocationView(target, rows, total, missingPrice, included.sumOf { it.cash.toKrw(usdKrw) })
+        // 이체 묶음 (v2.24): 같은 묶음 번호의 계좌끼리, 대상 계좌 순서대로
+        val pools = target.accountIds.filter { id -> included.any { it.account.id == id } }.groupBy { target.poolOf(it) }.map { (id, ids) ->
+            val accs = ids.mapNotNull { a -> included.firstOrNull { it.account.id == a } }
+            AllocationPool(id, ids, accs.joinToString(" · ") { it.account.name }, accs.sumOf { it.cash.toKrw(usdKrw) })
+        }
+        return AllocationView(target, rows, total, missingPrice, included.sumOf { it.cash.toKrw(usdKrw) }, pools)
     }
 
     /** 종목의 매수 단위(원): 금액 단위가 있으면 그 금액, 없으면 1주 가격, 가격을 모르면 null (내림하지 않음). */
@@ -353,7 +417,14 @@ object AllocationCalculator {
      * 그다음 종목별 매수 단위로 내림하고, 남은 돈으로 채운 정도가 가장 낮은 종목부터 한 단위씩 더 산다
      * (목표와의 차이 합이 줄어들 때만 — 예수금 목표가 있으면 예수금 차이도 함께).
      */
-    fun buyOnly(view: AllocationView, inputKrw: Double, useCash: Boolean = false): BuyPlan {
+    fun buyOnly(
+        view: AllocationView,
+        inputKrw: Double,
+        useCash: Boolean = false,
+        /** 계좌 간 이체 묶음을 나눴을 때 (v2.24) 묶음 번호 → 넣을 돈. 이때 [inputKrw] 는 쓰지 않는다. */
+        poolInputs: Map<Int, Double> = emptyMap(),
+    ): BuyPlan {
+        if (view.split) return buyByPool(view, poolInputs, useCash)
         // 현재 예수금도 쓰면: 계산에 쓰는 돈 = 넣을 돈 + 예수금, 예수금 줄의 지금 값은 0 으로 (모두 매수에 쓸 돈으로 옮김)
         val cashUsed = if (useCash) max(0.0, view.cashKrw) else 0.0
         val amountKrw = max(0.0, inputKrw) + cashUsed
@@ -362,22 +433,51 @@ object AllocationCalculator {
         if (amountKrw <= 0) return BuyPlan(emptyList(), 0.0)
         // 목표 합계는 "지금 매수 안 함" 종목까지 포함한 원래 목표 기준 (나머지 종목의 목표를 부풀리지 않는다)
         val targetSum = view.rows.sumOf { it.targetWeight }
-        val target = view.target
-        // 자산군 (v2.23): 비율 방식은 묶인 종목을 낱개 종목(목표 = 자산군 목표 × 비율)으로 펼치고, 우선순위 방식은 자산군 하나로 산 뒤 나눈다
-        val rows = view.rows.flatMap { r ->
-            when {
-                !r.isGroup -> listOf(r)
-                r.group!!.buyBy == GroupMode.RATIO -> r.members
-                else -> listOf(r).filter { buyable(target, it).isNotEmpty() }
-            }
-        }.filter { it.targetWeight > 0 && it.key !in target.noBuy }
-        val buySum = rows.sumOf { it.targetWeight }
-        if (rows.isEmpty() || targetSum <= 0 || buySum <= 0) return BuyPlan(emptyList(), amountKrw, amountKrw, cashUsed)
+        val rows = buyRows(view) { true }
+        if (rows.isEmpty() || targetSum <= 0 || rows.sumOf { it.targetWeight } <= 0) return BuyPlan(emptyList(), amountKrw, amountKrw, cashUsed)
         // 예수금이 이미 합계에 들어 있으면(비중에 포함) 옮겨도 합계는 그대로, 아니면 쓰는 예수금만큼 늘어난다
         val newTotal = view.totalKrw + max(0.0, inputKrw) + if (cashInTotal) 0.0 else cashUsed
-        fun goal(r: AllocationRow) = max(1e-9, r.targetWeight / targetSum * newTotal)
+        val (buys, rest) = fillBuy(view.target, rows, { max(1e-9, it.targetWeight / targetSum * newTotal) }, ::valueOf, amountKrw)
+        var leftover = rest
+        val trades = buys.map { (r, a) -> suggestion(view.target, r, a) }.toMutableList()
+        // 예수금 목표가 있으면 남은 돈은 예수금으로 (그 경우 "남는 돈"은 0)
+        rows.firstOrNull { it.isCash }?.let { cashRow ->
+            trades += suggestion(view.target, cashRow, leftover)
+            leftover = 0.0
+        }
+        return BuyPlan(trades.filter { it.amountKrw >= 0.5 }, leftover, amountKrw, cashUsed)
+    }
+
+    /**
+     * 매수 계산기에서 살 줄: 자산군 (v2.23) 비율 방식은 묶인 종목을 낱개 종목(목표 = 자산군 목표 × 비율)으로 펼치고,
+     * 우선순위 방식은 자산군 하나로 산 뒤 나눈다. [canBuy] 로 살 수 있는 종목만 (이체 묶음, v2.24).
+     */
+    private fun buyRows(view: AllocationView, canBuy: (AllocationRow) -> Boolean): List<AllocationRow> {
+        val target = view.target
+        return view.rows.flatMap { r ->
+            when {
+                r.isCash -> listOf(r)
+                !r.isGroup -> listOf(r).filter(canBuy)
+                r.group!!.buyBy == GroupMode.RATIO -> r.members.filter(canBuy)
+                else -> listOf(r.copy(members = r.members.filter(canBuy))).filter { buyable(target, it).isNotEmpty() }
+            }
+        }.filter { it.targetWeight > 0 && it.key !in target.noBuy }
+    }
+
+    /**
+     * 채운 정도 기준으로 [amount] 를 [rows] 에 나눠 산다 (목표 금액 [goal], 지금 금액 [valueOf]).
+     * 매수 단위로 내린 뒤 남은 돈으로 한 단위씩 더 사고, 우선순위 자산군은 우선 순서대로 나눈다. (종목별 살 금액, 남은 돈).
+     */
+    private fun fillBuy(
+        target: AllocationTarget,
+        rows: List<AllocationRow>,
+        goal: (AllocationRow) -> Double,
+        valueOf: (AllocationRow) -> Double,
+        amount: Double,
+    ): Pair<List<Pair<AllocationRow, Double>>, Double> {
+        if (rows.isEmpty() || amount <= 0) return emptyList<Pair<AllocationRow, Double>>() to max(0.0, amount)
         // 모두 같은 채운 정도(level)까지: 종목별 살 금액 = max(0, level × 목표 금액 − 지금 평가금)
-        val level = fillLevel(rows.map { goal(it) to valueOf(it) }, amountKrw)
+        val level = fillLevel(rows.map { goal(it) to valueOf(it) }, amount)
         val ideal = rows.associateWith { max(0.0, level * goal(it) - valueOf(it)) }
         // 매수 단위로 내림 (단위를 모르면 그대로). 예수금은 "사고 남은 돈"이라 마지막에 남은 돈으로 정한다.
         val stocks = rows.filter { !it.isCash }
@@ -391,7 +491,7 @@ object AllocationCalculator {
             val raw = ideal.getValue(r)
             if (u == null) raw else floor(raw / u + 1e-9) * u
         }.toMutableMap()
-        var leftover = amountKrw - buys.values.sum()
+        var leftover = amount - buys.values.sum()
         // 남은 돈으로 한 단위 더 사기: 목표와의 차이 합이 줄어들 때만, 채운 정도가 가장 낮은(목표 대비 가장 부족한) 종목부터.
         // 예수금 목표가 있으면 남은 돈은 예수금이 되므로 예수금의 목표 차이도 함께 따진다.
         val cashRow = rows.firstOrNull { it.isCash }
@@ -422,23 +522,65 @@ object AllocationCalculator {
             leftover -= u
         }
         leftover = max(0.0, leftover)
-        val trades = mutableListOf<TradeSuggestion>()
+        val out = mutableListOf<Pair<AllocationRow, Double>>()
         stocks.forEach { r ->
             if (r.isGroup) {
                 // 우선순위대로 나누고, 단위 때문에 못 쓴 돈은 남는 돈으로
                 val (split, rest) = priorityBuy(target, r, buys.getValue(r))
-                split.forEach { (m, a) -> trades += suggestion(target, m, a) }
+                split.forEach { (m, a) -> out += m to a }
                 leftover += rest
             } else {
-                trades += suggestion(target, r, buys.getValue(r))
+                out += r to buys.getValue(r)
             }
         }
-        // 예수금 목표가 있으면 남은 돈은 예수금으로 (그 경우 "남는 돈"은 0)
-        if (cashRow != null) {
-            trades += suggestion(view.target, cashRow, leftover)
-            leftover = 0.0
+        return out to leftover
+    }
+
+    /**
+     * 이체 묶음을 나눴을 때의 매수 (v2.24): 목표 금액은 합친 기준, 묶음마다 그 묶음 돈(넣을 돈 + 쓰는 예수금)으로
+     * 그 묶음에서 살 수 있는 종목만 산다. 살 수 있는 종목이 적은 묶음부터, 앞 묶음이 산 금액은 뒤 묶음 계산에 반영.
+     */
+    private fun buyByPool(view: AllocationView, poolInputs: Map<Int, Double>, useCash: Boolean): BuyPlan {
+        val target = view.target
+        val targetSum = view.rows.sumOf { it.targetWeight }
+        val cashInTotal = view.rows.any { it.isCash }
+        val input = { p: AllocationPool -> max(0.0, poolInputs[p.id] ?: 0.0) }
+        val cashOf = { p: AllocationPool -> if (useCash) max(0.0, p.cashKrw) else 0.0 }
+        val pool = view.pools.sumOf { input(it) + cashOf(it) }
+        val cashUsed = view.pools.sumOf { cashOf(it) }
+        if (pool <= 0) return BuyPlan(emptyList(), 0.0)
+        if (targetSum <= 0) return BuyPlan(emptyList(), pool, pool, cashUsed, leftoverByPool = view.pools.associate { it.id to input(it) + cashOf(it) })
+        val newTotal = view.totalKrw + view.pools.sumOf { input(it) } + if (cashInTotal) 0.0 else cashUsed
+        val goal = { r: AllocationRow -> max(1e-9, r.targetWeight / targetSum * newTotal) }
+        val bought = mutableMapOf<String, Double>()
+        // 예수금 줄의 지금 값: 예수금을 쓰면 0 에서 시작해 묶음마다 남긴 돈이 쌓인다
+        var cashKept = if (useCash) 0.0 else view.rows.firstOrNull { it.isCash }?.valueKrw ?: 0.0
+        fun valueOf(r: AllocationRow): Double = when {
+            r.isCash -> cashKept
+            // 자산군은 다른 묶음에서 산 종목까지 (이 묶음의 줄은 살 수 있는 종목만 남겨 둔 것이라 묶인 종목 전체로)
+            r.isGroup -> r.valueKrw + r.group!!.members.sumOf { bought[it] ?: 0.0 }
+            else -> r.valueKrw + (bought[r.key] ?: 0.0)
         }
-        return BuyPlan(trades.filter { it.amountKrw >= 0.5 }, leftover, amountKrw, cashUsed)
+        val trades = mutableListOf<TradeSuggestion>()
+        val leftovers = linkedMapOf<Int, Double>()
+        val order = view.pools.sortedBy { p -> buyRows(view) { it.canBuyIn(p) }.count { !it.isCash } }
+        for (p in order) {
+            val rows = buyRows(view) { it.canBuyIn(p) }
+            val (buys, rest) = fillBuy(target, rows, goal, ::valueOf, input(p) + cashOf(p))
+            buys.forEach { (r, a) ->
+                if (a >= 0.5) trades += suggestion(target, r, a).copy(pool = p.id)
+                bought[r.key] = (bought[r.key] ?: 0.0) + a
+            }
+            if (rows.any { it.isCash }) {
+                // 예수금 목표가 있으면 남은 돈은 그 묶음의 예수금으로
+                if (rest >= 0.5) trades += suggestion(target, rows.first { it.isCash }, rest).copy(pool = p.id)
+                leftovers[p.id] = 0.0
+            } else {
+                leftovers[p.id] = rest
+            }
+            cashKept += rest
+        }
+        return BuyPlan(trades, leftovers.values.sum(), pool, cashUsed, leftovers)
     }
 
     /**
@@ -467,6 +609,7 @@ object AllocationCalculator {
     fun rebalance(view: AllocationView, tax: TaxLimit? = null): RebalancePlan {
         val targetSum = view.rows.sumOf { it.targetWeight }
         if (targetSum <= 0) return RebalancePlan(emptyList(), null)
+        if (view.split) return rebalanceByPool(view, tax, targetSum)
         val amounts = mutableMapOf<AllocationRow, Double>()
         view.rows.filter { it.key !in view.target.noBuy }.forEach { r ->
             val delta = r.targetWeight / targetSum * view.totalKrw - r.valueKrw
@@ -476,6 +619,110 @@ object AllocationCalculator {
         val result = tax?.let { limitOverseasGain(view, amounts, it) }
         val trades = amounts.map { (r, amount) -> suggestion(view.target, r, amount) }.filter { abs(it.amountKrw) >= 0.5 }
         return RebalancePlan(trades, result)
+    }
+
+    /**
+     * 이체 묶음을 나눴을 때의 사고팔기 (v2.24): 합친 기준으로 팔 종목·금액을 정하고 (양도세 한도 먼저),
+     * 그 종목을 가진 묶음에서 묶음별 평가금 비율로 나눠 판다. 묶음마다 판 돈(예수금이 목표보다 많으면 그 차이도)으로
+     * 그 묶음에서 살 수 있는 부족 종목을 덜 채운 것부터 산다. 다 못 채운 종목·남는 돈은 따로 알린다.
+     */
+    private fun rebalanceByPool(view: AllocationView, tax: TaxLimit?, targetSum: Double): RebalancePlan {
+        val target = view.target
+        val goalOf = { r: AllocationRow -> r.targetWeight / targetSum * view.totalKrw }
+        val sells = mutableMapOf<AllocationRow, Double>()
+        val wants = mutableListOf<AllocationRow>()
+        var cashDelta = 0.0
+        view.rows.filter { it.key !in target.noBuy }.forEach { r ->
+            val delta = goalOf(r) - r.valueKrw
+            when {
+                r.isCash -> cashDelta = delta
+                delta < 0 && r.isGroup -> sells += groupTrades(target, r, goalOf(r), delta).filterValues { it < 0 }
+                delta < 0 -> floorUnit(target, r, delta).takeIf { it < -0.5 }?.let { sells[r] = it }
+                delta > 0.5 -> wants += r
+            }
+        }
+        val taxResult = tax?.let { limitOverseasGain(view, sells, it) }
+        // 팔기: 그 종목을 가진 묶음에서 묶음별 평가금 비율로
+        val trades = mutableListOf<TradeSuggestion>()
+        val budget = view.pools.associate { it.id to 0.0 }.toMutableMap()
+        sells.forEach { (r, a) ->
+            val held = view.pools.map { it to r.valueIn(it) }.filter { it.second > 0 }
+            val sum = held.sumOf { it.second }
+            if (sum <= 0) return@forEach
+            held.forEach { (p, v) ->
+                val part = floorUnit(target, r, a * v / sum)
+                if (part < -0.5) {
+                    trades += suggestion(target, r, part).copy(pool = p.id)
+                    budget[p.id] = budget.getValue(p.id) - part
+                }
+            }
+        }
+        val cashRow = view.rows.firstOrNull { it.isCash }
+        if (cashRow != null && cashDelta < 0) {
+            // 예수금이 목표보다 많으면 그 차이를 묶음 예수금 비율로 쓸 수 있다
+            val total = view.pools.sumOf { cashRow.valueIn(it) }
+            if (total > 0) view.pools.forEach { p -> budget[p.id] = budget.getValue(p.id) - cashDelta * cashRow.valueIn(p) / total }
+        } else if (cashDelta > 0) {
+            // 예수금을 늘려야 하면 판 돈 중 그만큼은 남긴다
+            val total = budget.values.sum()
+            if (total > 0) budget.keys.forEach { budget[it] = budget.getValue(it) * max(0.0, 1 - cashDelta / total) }
+        }
+        // 사기: 살 수 있는 종목이 적은 묶음부터, 묶음마다 덜 채운 종목부터
+        val bought = mutableMapOf<String, Double>()
+        val remaining = wants.associateWith { goalOf(it) - it.valueKrw }.toMutableMap()
+        val leftovers = linkedMapOf<Int, Double>()
+        fun current(r: AllocationRow) = r.valueKrw + (bought[r.key] ?: 0.0)
+        fun buy(p: AllocationPool, r: AllocationRow, want: Double): Double {
+            if (want <= 0.5) return 0.0
+            val parts: Map<AllocationRow, Double> = if (!r.isGroup) {
+                mapOf(r to floorUnit(target, r, want))
+            } else {
+                val g = r.group!!
+                val members = r.members.filter { it.canBuyIn(p) && it.key !in target.noBuy }
+                if (g.buyBy == GroupMode.RATIO) {
+                    val items = members.filter { g.ratioOf(it.key) > 0 }
+                    val goal = goalOf(r)
+                    val level = fillLevel(items.map { max(1e-9, goal * g.ratioOf(it.key)) to it.valueKrw + (bought[it.key] ?: 0.0) }, want)
+                    items.associateWith { m -> floorUnit(target, m, max(0.0, level * goal * g.ratioOf(m.key) - m.valueKrw - (bought[m.key] ?: 0.0))) }
+                } else {
+                    priorityBuy(target, r.copy(members = members), want).first
+                }
+            }
+            var spent = 0.0
+            parts.forEach { (m, a) ->
+                if (a < 0.5) return@forEach
+                trades += suggestion(target, m, a).copy(pool = p.id)
+                if (m.key != r.key) bought[m.key] = (bought[m.key] ?: 0.0) + a
+                spent += a
+            }
+            bought[r.key] = (bought[r.key] ?: 0.0) + spent
+            remaining[r] = remaining.getValue(r) - spent
+            return spent
+        }
+        for (p in view.pools.sortedBy { p -> wants.count { it.canBuyIn(p) } }) {
+            var money = budget.getValue(p.id)
+            val rows = wants.filter { it.canBuyIn(p) && remaining.getValue(it) > 0.5 }
+            if (rows.isNotEmpty() && money > 0.5) {
+                val amount = minOf(money, rows.sumOf { remaining.getValue(it) })
+                val level = fillLevel(rows.map { max(1e-9, goalOf(it)) to current(it) }, amount)
+                rows.forEach { r -> money -= buy(p, r, minOf(remaining.getValue(r), max(0.0, level * goalOf(r) - current(r)), money)) }
+                // 단위 때문에 남은 돈으로 한 단위씩 더 (반 단위 이상 모자란 종목, 덜 채운 것부터)
+                var guard = 0
+                while (guard++ < 10_000) {
+                    val pick = rows.filter { !it.isGroup }
+                        .mapNotNull { r -> unitOf(target, r)?.let { u -> Triple(r, u, remaining.getValue(r)) } }
+                        .filter { (_, u, rem) -> u <= money + 1e-9 && rem >= u / 2 }
+                        .maxByOrNull { (r, _, rem) -> rem / max(1e-9, goalOf(r)) } ?: break
+                    money -= buy(p, pick.first, pick.second)
+                }
+            }
+            leftovers[p.id] = max(0.0, money)
+        }
+        val unfilled = remaining.filter { (r, rem) ->
+            val u = if (r.isGroup) null else unitOf(target, r)
+            rem > 0.5 && (u == null || rem >= u)
+        }.map { it.key to it.value }
+        return RebalancePlan(trades.filter { abs(it.amountKrw) >= 0.5 }, taxResult, unfilled, leftovers)
     }
 
     /**

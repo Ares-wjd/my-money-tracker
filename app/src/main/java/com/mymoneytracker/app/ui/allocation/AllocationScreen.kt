@@ -33,6 +33,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -212,6 +213,8 @@ private fun AllocationContent(
     onEdit: () -> Unit,
 ) {
     var amountText by rememberSaveable { mutableStateOf("") }
+    // 이체 묶음을 나눴을 때 (v2.24): 묶음 번호 → 넣을 돈
+    val poolTexts = remember(view.target.id) { mutableStateMapOf<Int, String>() }
     var showRebalance by rememberSaveable { mutableStateOf(false) }
     val target = view.target
     val amount = MoneyFormat.parseDecimal(amountText) ?: 0.0
@@ -282,23 +285,44 @@ private fun AllocationContent(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                MoneyField("이번에 넣을 돈", amountText, { amountText = it }, quick = true, modifier = Modifier.padding(top = 4.dp))
+                if (view.split) {
+                    // 계좌 사이에 옮길 수 없으면 묶음마다 넣을 돈 (v2.24)
+                    view.pools.forEach { p ->
+                        MoneyField("${p.label}에 넣을 돈", poolTexts[p.id].orEmpty(), { poolTexts[p.id] = it }, quick = true, modifier = Modifier.padding(top = 4.dp))
+                    }
+                } else {
+                    MoneyField("이번에 넣을 돈", amountText, { amountText = it }, quick = true, modifier = Modifier.padding(top = 4.dp))
+                }
                 if (view.cashKrw > 0) {
                     Row(Modifier.fillMaxWidth().clickable { onUseCash(!useCash) }, verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = useCash, onCheckedChange = onUseCash)
                         Text("현재 예수금도 함께 쓰기 (${MoneyFormat.won(view.cashKrw)})", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
-                val plan = AllocationCalculator.buyOnly(view, amount, useCash)
+                val poolInputs = view.pools.associate { it.id to (MoneyFormat.parseDecimal(poolTexts[it.id].orEmpty()) ?: 0.0) }
+                val plan = AllocationCalculator.buyOnly(view, amount, useCash, poolInputs)
+                val input = if (view.split) poolInputs.values.sum() else amount
                 if (plan.poolKrw > 0 && plan.cashUsedKrw > 0) {
                     Text(
-                        "사용할 돈: 넣을 돈 ${MoneyFormat.won(amount)} + 예수금 ${MoneyFormat.won(plan.cashUsedKrw)} = ${MoneyFormat.won(plan.poolKrw)}",
+                        "사용할 돈: 넣을 돈 ${MoneyFormat.won(input)} + 예수금 ${MoneyFormat.won(plan.cashUsedKrw)} = ${MoneyFormat.won(plan.poolKrw)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 if (plan.poolKrw > 0 && plan.trades.isEmpty()) Text("목표 비중이 있는 종목이 없습니다.", style = MaterialTheme.typography.bodySmall)
-                plan.trades.forEach { TradeLine(it, usdKrw, prefix = "") }
+                if (view.split) {
+                    // 묶음별로 나눠서 (v2.24)
+                    view.pools.forEach { p ->
+                        val lines = plan.trades.filter { it.pool == p.id }
+                        val left = plan.leftoverByPool[p.id] ?: 0.0
+                        if (lines.isEmpty() && left < 1) return@forEach
+                        Text(p.label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
+                        lines.forEach { TradeLine(it, usdKrw, prefix = "") }
+                        if (left >= 1) LabeledValue("남는 돈", MoneyFormat.won(left))
+                    }
+                } else {
+                    plan.trades.forEach { TradeLine(it, usdKrw, prefix = "") }
+                }
                 if (target.noBuy.isNotEmpty()) {
                     Text(
                         "지금 매수 안 함: " + target.noBuy.joinToString(", ") { key -> view.rows.firstOrNull { it.key == key }?.name ?: key.substringAfter(':') },
@@ -306,7 +330,7 @@ private fun AllocationContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (plan.poolKrw > 0 && plan.leftoverKrw >= 1) {
+                if (!view.split && plan.poolKrw > 0 && plan.leftoverKrw >= 1) {
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                         Text("남는 돈 (매수 단위 때문에)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                         Text(MoneyFormat.won(plan.leftoverKrw), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -320,7 +344,27 @@ private fun AllocationContent(
                     val rebalance = AllocationCalculator.rebalance(view, taxLimit)
                     val trades = rebalance.trades
                     if (trades.isEmpty()) Text("이미 목표와 같습니다.", style = MaterialTheme.typography.bodySmall)
-                    trades.forEach { TradeLine(it, usdKrw, prefix = if (it.amountKrw > 0) "사기 " else "팔기 ") }
+                    if (view.split) {
+                        // 묶음별로 나눠서, 계좌 사이에 옮길 수 없어 남는 차이도 (v2.24)
+                        view.pools.forEach { p ->
+                            val lines = trades.filter { it.pool == p.id }
+                            val left = rebalance.leftoverByPool[p.id] ?: 0.0
+                            if (lines.isEmpty() && left < 1) return@forEach
+                            Text(p.label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
+                            lines.forEach { TradeLine(it, usdKrw, prefix = if (it.amountKrw > 0) "사기 " else "팔기 ") }
+                            if (left >= 1) LabeledValue("쓰지 못하고 남는 돈", MoneyFormat.won(left))
+                        }
+                        if (rebalance.unfilled.isNotEmpty()) {
+                            Text(
+                                "계좌 사이에 옮길 수 없어 남는 차이: " + rebalance.unfilled.joinToString(", ") { (r, a) -> "${r.name} ${MoneyFormat.won(a)} 덜 삼" },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                    } else {
+                        trades.forEach { TradeLine(it, usdKrw, prefix = if (it.amountKrw > 0) "사기 " else "팔기 ") }
+                    }
                     val tax = rebalance.tax
                     if (tax != null && view.rows.any { it.isForeign }) TaxSummary(tax)
                 }

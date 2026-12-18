@@ -95,6 +95,9 @@ class PortfolioRepository(
                         )
                     }
                 },
+                // 계좌 간 이체 묶음·살 수 있는 계좌 (v2.24): 정했을 때만
+                target.pools.takeIf { it.isNotEmpty() }?.let { "pools" to it },
+                target.buyIn.takeIf { it.isNotEmpty() }?.let { "buyIn" to it },
             ),
         ).logFailure("비중 설정 저장")
         return doc.id
@@ -356,6 +359,15 @@ class PortfolioRepository(
                 (m["threshold"] as? Number)?.let { ToleranceRule(it.toDouble(), (m["relative"] as? Number)?.toDouble()) }
             },
             groups = readGroups(get("groups")),
+            pools = (get("pools") as? Map<*, *>).orEmpty().mapNotNull { (k, v) ->
+                val id = k as? String ?: return@mapNotNull null
+                val n = (v as? Number)?.toInt() ?: return@mapNotNull null
+                id to n
+            }.toMap(),
+            buyIn = (get("buyIn") as? Map<*, *>).orEmpty().mapNotNull { (k, v) ->
+                val key = k as? String ?: return@mapNotNull null
+                key to (v as? List<*>)?.filterIsInstance<String>().orEmpty()
+            }.toMap(),
         )
     }
 

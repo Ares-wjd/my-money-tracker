@@ -120,6 +120,9 @@ export function allocationTargetDoc(t: AllocationTarget) {
     ...((t.groups ?? []).length > 0
       ? { groups: Object.fromEntries(t.groups!.map((g) => [g.id, { name: g.name, members: g.members, ratios: g.ratios, buyMode: g.buyMode, buyOrder: g.buyOrder, sellMode: g.sellMode, sellOrder: g.sellOrder }])) }
       : {}),
+    // 계좌 간 이체 묶음·살 수 있는 계좌 (v2.24): 정했을 때만 (폰과 같은 형식)
+    ...(Object.keys(t.pools ?? {}).length > 0 ? { pools: t.pools } : {}),
+    ...(Object.keys(t.buyIn ?? {}).length > 0 ? { buyIn: t.buyIn } : {}),
   };
 }
 

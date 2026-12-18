@@ -167,6 +167,10 @@ private fun AllocationForm(
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     // 자산군 (v2.23): 여러 종목을 묶어 목표 하나로
     val groups = remember { mutableStateListOf<AllocationGroup>().apply { addAll(initial?.groups.orEmpty()) } }
+    // 계좌 간 이체 묶음 (v2.24): 끄면 계좌마다 묶음 번호, 종목마다 살 수 있는 계좌
+    var allTransfer by rememberSaveable { mutableStateOf(initial?.pools.isNullOrEmpty()) }
+    val poolNumbers = remember { mutableStateMapOf<String, Int>().apply { putAll(initial?.pools.orEmpty()) } }
+    val buyIn = remember { mutableStateMapOf<String, List<String>>().apply { putAll(initial?.buyIn.orEmpty()) } }
 
     // 대상 계좌의 종목 (같은 종목은 하나로, 0주 포함)
     val items = linkedMapOf<String, String>()
@@ -179,6 +183,11 @@ private fun AllocationForm(
     initial?.targets?.keys?.filter { it != AllocationCalculator.CASH && it !in items }?.forEach { items[it] = it.substringAfter(':') }
     val stockKeys = items.keys.toList()
     val keys = stockKeys + if (includeCash) listOf(AllocationCalculator.CASH) else emptyList()
+    // 이체 묶음을 나눴는지 (대상 계좌 2개 이상, 묶음이 둘 이상)
+    val split = !allTransfer && accountIds.size > 1 && accountIds.map { poolNumbers[it] ?: 0 }.distinct().size > 1
+    // 종목을 살 수 있는 계좌의 기본값 = 그 종목이 등록된 대상 계좌
+    fun defaultBuy(k: String) = holdings.filter { it.accountId in accountIds && AllocationCalculator.keyOf(it) == k }.map { it.accountId }.distinct()
+    fun buyAccounts(k: String) = buyIn[k]?.filter { it in accountIds } ?: defaultBuy(k)
     // 자산군에 묶인 종목 → 자산군 (묶인 종목은 따로 목표가 없다)
     val memberOf = groups.flatMap { g -> g.members.filter { it in items && it !in excluded }.map { it to g } }.toMap()
 
@@ -208,6 +217,8 @@ private fun AllocationForm(
         groups.any { g -> g.ratios.values.any { it > 0 } && !g.hasRatios } -> "자산군 안 비율은 합계 100% 로 넣으세요 (안 쓰면 모두 비우기)."
         groups.any { g -> (g.buyMode == GroupMode.RATIO || g.sellMode == GroupMode.RATIO) && !g.hasRatios } ->
             "비율 방식을 쓰려면 자산군 안 비율을 넣으세요."
+        split && stockKeys.any { k -> k !in excluded && (percent(k) > 0 || k in memberOf) && buyAccounts(k).isEmpty() } ->
+            "살 수 있는 계좌를 고르세요: " + stockKeys.first { k -> k !in excluded && (percent(k) > 0 || k in memberOf) && buyAccounts(k).isEmpty() }.let { items[it].orEmpty() }
         stockKeys.any { bad(unitTexts[it]) || bad(priceTexts[it]) } -> "매수 단위·현재가를 확인하세요."
         abs(sum - 100) > 0.01 -> "목표 합계가 100% 가 되어야 합니다 (지금 ${MoneyFormat.decimal(sum, 2)}%)."
         bad(absoluteText, 100.0) || bad(relativeText, 100.0) ||
@@ -231,6 +242,39 @@ private fun AllocationForm(
             ) {
                 Checkbox(checked = a.id in accountIds, onCheckedChange = { if (it) accountIds.add(a.id) else accountIds.remove(a.id) })
                 Text(a.name, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+        // 계좌 간 이체 (v2.24): 대상 계좌가 2개 이상일 때
+        if (accountIds.size > 1) {
+            Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = appCardColors(), border = appCardBorder()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            // 끄면 계좌마다 다른 묶음으로 시작
+                            if (allTransfer) accounts.filter { it.id in accountIds }.forEachIndexed { i, a -> poolNumbers[a.id] = i + 1 }
+                            allTransfer = !allTransfer
+                        },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = allTransfer, onCheckedChange = null)
+                        Text("모든 대상 계좌끼리 이체 가능", style = MaterialTheme.typography.bodyLarge)
+                    }
+                    if (!allTransfer) {
+                        Text(
+                            "같은 묶음 계좌끼리만 돈을 옮길 수 있다고 보고 계산합니다 (예: 일반 계좌 둘 = 묶음 1, ISA = 묶음 2). 종목은 아래에서 고른 계좌에서만 삽니다.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        accounts.filter { it.id in accountIds }.forEach { a ->
+                            Text(a.name, style = MaterialTheme.typography.labelLarge)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                (1..accountIds.size).forEach { n ->
+                                    AppFilterChip(selected = poolNumbers[a.id] == n, label = "묶음 $n", onClick = { poolNumbers[a.id] = n })
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -404,6 +448,20 @@ private fun AllocationForm(
                     Checkbox(checked = k in noBuy, onCheckedChange = { if (it) noBuy.add(k) else noBuy.remove(k) })
                     Text("지금 매수 안 함 (계산기에서 빼기)", style = MaterialTheme.typography.bodyMedium)
                 }
+                // 이체 묶음을 나눴으면 살 수 있는 계좌 (기본: 그 종목이 있는 계좌)
+                if (split) {
+                    val chosen = buyAccounts(k)
+                    Text("살 수 있는 계좌", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        accounts.filter { it.id in accountIds }.forEach { a ->
+                            AppFilterChip(
+                                selected = a.id in chosen,
+                                label = a.name,
+                                onClick = { buyIn[k] = if (a.id in chosen) chosen - a.id else chosen + a.id },
+                            )
+                        }
+                    }
+                }
                 if (AllocationCalculator.isCodeless(k) && relinkTargets.isNotEmpty()) {
                     var open by remember { mutableStateOf(false) }
                     Box {
@@ -549,6 +607,14 @@ private fun AllocationForm(
                         prices = numbers(priceTexts) { it !in held && it in items },
                         units = numbers(unitTexts) { it in items },
                         noBuy = noBuy.filter { it in items && it !in excluded },
+                        // 계좌 간 이체 묶음 (v2.24): 나눴을 때만, 살 수 있는 계좌는 기본값과 다를 때만
+                        pools = if (split) accountIds.associateWith { poolNumbers[it] ?: 0 } else emptyMap(),
+                        buyIn = if (split) {
+                            stockKeys.filter { it !in excluded }.associateWith { buyAccounts(it).sorted() }
+                                .filter { (k, v) -> v != defaultBuy(k).sorted() }
+                        } else {
+                            emptyMap()
+                        },
                         // 자산군: 지금 목록에 있고 제외하지 않은 종목만, 비율·순서도 그 종목만
                         groups = groups.map { g ->
                             val members = g.members.filter { it in memberOf }

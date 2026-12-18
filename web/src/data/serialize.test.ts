@@ -48,6 +48,10 @@ describe('Firestore 저장 형식', () => {
     expect('groups' in allocationTargetDoc(t)).toBe(false);
     const withGroups = { ...t, targets: { ...t.targets, 'group:g1': 10 }, groups: [{ id: 'g1', name: '금', members: ['KR:M04020000', 'KR:411060'], ratios: { 'KR:M04020000': 70, 'KR:411060': 30 }, buyMode: 'PRIORITY' as const, buyOrder: ['KR:M04020000'], sellMode: 'RATIO' as const, sellOrder: [] }] };
     expect(toAllocationTarget('t1', allocationTargetDoc(withGroups))).toEqual(withGroups);
+    // 계좌 간 이체 묶음·살 수 있는 계좌 (v2.24)
+    const withPools = { ...withGroups, accountIds: ['a1', 'a2'], pools: { a1: 1, a2: 2 }, buyIn: { 'KR:360750': ['a1', 'a2'] } };
+    expect(toAllocationTarget('t1', allocationTargetDoc(withPools))).toEqual(withPools);
+    expect('pools' in allocationTargetDoc(t)).toBe(false);
     const group = { id: 'grp', accountId: 's1', name: 'IT 세트', dueDate: '2028-11-30', combined: false, createdAt: 6 };
     expect(toSavingsGoalGroup('grp', savingsGoalGroupDoc(group))).toEqual(group);
   });

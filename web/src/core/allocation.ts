@@ -33,6 +33,25 @@ export interface AllocationTarget {
   noBuy: string[];
   /** 자산군 (v2.23): 여러 종목을 묶어 목표 하나로. 목표는 targets 의 groupKey(g) */
   groups?: AllocationGroup[];
+  /** 계좌 간 이체 묶음 (v2.24): 계좌 id → 묶음 번호. 없거나 비면 모든 대상 계좌가 한 묶음 (서로 이체 가능) */
+  pools?: { [accountId: string]: number };
+  /** 살 수 있는 계좌를 기본값(그 종목이 등록된 대상 계좌)과 다르게 정한 종목 (v2.24): 종목 키 → 계좌 id */
+  buyIn?: { [key: string]: string[] };
+}
+
+/** 계좌의 이체 묶음 번호 (core AllocationTarget.poolOf): 나누지 않았으면 0, 나눴는데 빠진 계좌는 혼자 한 묶음. */
+export function poolOf(t: Pick<AllocationTarget, 'pools' | 'accountIds'>, accountId: string): number {
+  const pools = t.pools ?? {};
+  if (Object.keys(pools).length === 0) return 0;
+  return pools[accountId] ?? -1 - Math.max(0, t.accountIds.indexOf(accountId));
+}
+
+/** 계좌 간 이체 묶음 (v2.24): 묶음 번호, 계좌 id, 화면 이름(계좌 이름들), 그 계좌들의 예수금(원화). */
+export interface AllocationPool {
+  id: number;
+  accountIds: string[];
+  label: string;
+  cashKrw: number;
 }
 
 /** 자산군 안에서 사고팔 종목을 정하는 방식 (v2.23): 자산군 안 비율대로 · 우선 순서대로. */
@@ -100,7 +119,16 @@ export interface AllocationRow {
   group?: AllocationGroup | null;
   /** 자산군 줄의 묶인 종목 줄 (목표는 자산군 목표 × 자산군 안 비율, 비율이 없으면 0) */
   members?: AllocationRow[];
+  /** 계좌별 평가금 (v2.24, 이체 묶음별 매도용) */
+  valueByAccount?: { [accountId: string]: number };
+  /** 이 종목을 살 수 있는 대상 계좌 (v2.24). 자산군 줄은 묶인 종목 중 하나라도 살 수 있는 계좌 */
+  buyAccounts?: string[];
 }
+
+/** 이체 묶음에서 살 수 있는지 (예수금은 어느 묶음이든). */
+export const canBuyIn = (r: AllocationRow, p: AllocationPool): boolean => r.isCash || (r.buyAccounts ?? []).some((a) => p.accountIds.includes(a));
+/** 이체 묶음 계좌들의 평가금. */
+export const valueIn = (r: AllocationRow, p: AllocationPool): number => p.accountIds.reduce((s, a) => s + (r.valueByAccount?.[a] ?? 0), 0);
 
 export interface AllocationView {
   target: AllocationTarget;
@@ -110,7 +138,12 @@ export interface AllocationView {
   missingPrice: boolean;
   /** 대상 계좌들의 현재 예수금 (원화, 달러는 환율로). 비중에 넣지 않아도 계산기에서 쓸 수 있다 */
   cashKrw: number;
+  /** 계좌 간 이체 묶음 (v2.24). 묶음을 나누지 않았으면 하나 */
+  pools?: AllocationPool[];
 }
+
+/** 이체 묶음이 둘 이상인지 (계좌 사이에 돈을 옮길 수 없는 계산). */
+export const isSplit = (v: AllocationView): boolean => (v.pools ?? []).length > 1;
 
 /**
  * 계산기 결과 한 줄: 살(+)/팔(−) 원화 금액과 주 수.
@@ -123,6 +156,8 @@ export interface TradeSuggestion {
   fractional: boolean;
   /** 자산군에 묶인 종목이면 그 자산군 이름 (v2.23, 계산기에서 자산군 아래에 보여줌) */
   groupName?: string | null;
+  /** 이체 묶음을 나눴을 때 사고팔 묶음 번호 (v2.24) */
+  pool?: number | null;
 }
 
 /** 매수 계산기 결과: 종목별 살 금액, 단위 때문에 남는 돈, 계산에 쓴 돈(넣을 돈 + 쓴 예수금)과 그중 예수금 */
@@ -131,6 +166,8 @@ export interface BuyPlan {
   leftoverKrw: number;
   poolKrw: number;
   cashUsedKrw: number;
+  /** 이체 묶음을 나눴을 때 (v2.24): 묶음별 남는 돈 */
+  leftoverByPool?: Map<number, number>;
 }
 
 /** 목표 합계 (예수금 미포함이면 예수금 목표는 빼고, 자산군에 묶인 종목의 예전 목표는 빼고 자산군 목표로). */
@@ -239,7 +276,10 @@ export function allocationView(target: AllocationTarget, accounts: readonly Acco
   }
   let missingPrice = false;
   const members = groupOf(target);
-  type Raw = { key: string; name: string; holding: Holding | null; qty: number; value: number; priceKrw: number | null; priceLocal: number | null };
+  type Raw = {
+    key: string; name: string; holding: Holding | null; qty: number; value: number; priceKrw: number | null; priceLocal: number | null;
+    byAccount?: { [accountId: string]: number }; accounts?: string[];
+  };
   const raws: Raw[] = [];
   for (const [key, valuations] of byKey) {
     const qty = valuations.reduce((s, v) => s + v.position.quantity, 0);
@@ -251,11 +291,13 @@ export function allocationView(target: AllocationTarget, accounts: readonly Acco
     const sample = valuations.reduce((a, b) => (b.position.quantity > a.position.quantity ? b : a));
     const local = sample.price?.price ?? null;
     const fx = marketCurrency(sample.holding.market) === 'USD' ? usdKrw : 1;
-    raws.push({ key, name: sample.holding.name, holding: sample.holding, qty, value, priceKrw: local !== null && fx !== null ? local * fx : null, priceLocal: local });
+    const byAccount: { [accountId: string]: number } = {};
+    for (const v of valuations) byAccount[v.holding.accountId] = (byAccount[v.holding.accountId] ?? 0) + (v.marketValueKrw ?? 0);
+    raws.push({ key, name: sample.holding.name, holding: sample.holding, qty, value, priceKrw: local !== null && fx !== null ? local * fx : null, priceLocal: local, byAccount, accounts: Object.keys(byAccount) });
   }
   if (target.includeCash) {
     const cash = included.reduce((s, a) => s + cashToKrw(a.cash, usdKrw), 0);
-    raws.push({ key: CASH_KEY, name: '예수금', holding: null, qty: 0, value: cash, priceKrw: null, priceLocal: null });
+    raws.push({ key: CASH_KEY, name: '예수금', holding: null, qty: 0, value: cash, priceKrw: null, priceLocal: null, byAccount: Object.fromEntries(included.map((a) => [a.account.id, cashToKrw(a.cash, usdKrw)])) });
   }
   // 목표에는 있는데 대상 계좌에 종목이 없는 키 (종목을 지웠거나 계좌를 뺐을 때)
   // 자산군에 묶인 종목도 계좌에 없으면 같은 방법으로 (직접 추가한 종목)
@@ -270,12 +312,15 @@ export function allocationView(target: AllocationTarget, accounts: readonly Acco
     }
   }
   const total = raws.reduce((s, r) => s + r.value, 0);
+  // 살 수 있는 계좌: 정했으면 그 계좌, 아니면 그 종목이 등록된 대상 계좌 (v2.24)
+  const buyAccountsOf = (r: Raw): string[] => target.buyIn?.[r.key]?.filter((a) => target.accountIds.includes(a)) ?? r.accounts ?? [];
   const toRow = (r: Raw, targetWeight: number): AllocationRow => {
     const currentWeight = total > 0 ? r.value / total : 0;
     return {
       key: r.key, name: r.name, holding: r.holding, quantity: r.qty, valueKrw: r.value, priceKrw: r.priceKrw, priceLocal: r.priceLocal,
       currentWeight, targetWeight, diffPoints: (currentWeight - targetWeight) * 100, isCash: r.key === CASH_KEY,
       isForeign: (r.holding !== null && marketCurrency(r.holding.market) === 'USD') || isForeignKey(r.key),
+      valueByAccount: r.byAccount ?? {}, buyAccounts: buyAccountsOf(r),
     };
   };
   const singles = raws.filter((r) => !members.has(r.key)).map((r) => toRow(r, (target.targets[r.key] ?? 0) / 100));
@@ -289,10 +334,26 @@ export function allocationView(target: AllocationTarget, accounts: readonly Acco
       key: groupKey(g), name: g.name, holding: null, quantity: 0, valueKrw: value, priceKrw: null, priceLocal: null,
       currentWeight, targetWeight: weight, diffPoints: (currentWeight - weight) * 100, isCash: false, isForeign: false,
       group: g, members: memberRows,
+      valueByAccount: memberRows.reduce<{ [a: string]: number }>((acc, m) => {
+        for (const [a, v] of Object.entries(m.valueByAccount ?? {})) acc[a] = (acc[a] ?? 0) + v;
+        return acc;
+      }, {}),
+      buyAccounts: [...new Set(memberRows.flatMap((m) => m.buyAccounts ?? []))],
     };
   });
   const rows = [...singles, ...groupRows].sort((a, b) => b.targetWeight - a.targetWeight || b.valueKrw - a.valueKrw);
-  return { target, rows, totalKrw: total, missingPrice, cashKrw: included.reduce((s, a) => s + cashToKrw(a.cash, usdKrw), 0) };
+  // 이체 묶음 (v2.24): 같은 묶음 번호의 계좌끼리, 대상 계좌 순서대로
+  const poolMap = new Map<number, string[]>();
+  for (const id of target.accountIds) {
+    if (!included.some((a) => a.account.id === id)) continue;
+    const p = poolOf(target, id);
+    poolMap.set(p, [...(poolMap.get(p) ?? []), id]);
+  }
+  const pools = [...poolMap].map(([id, ids]): AllocationPool => {
+    const accs = ids.map((a) => included.find((x) => x.account.id === a)!);
+    return { id, accountIds: ids, label: accs.map((a) => a.account.name).join(' · '), cashKrw: accs.reduce((s, a) => s + cashToKrw(a.cash, usdKrw), 0) };
+  });
+  return { target, rows, totalKrw: total, missingPrice, cashKrw: included.reduce((s, a) => s + cashToKrw(a.cash, usdKrw), 0), pools };
 }
 
 /** 종목의 매수 단위(원): 금액 단위가 있으면 그 금액, 없으면 1주 가격, 가격을 모르면 null (내림하지 않음). */
@@ -356,7 +417,9 @@ export function fillLevel(items: readonly (readonly [goal: number, value: number
  * 그다음 종목별 매수 단위로 내림하고, 남은 돈으로 채운 정도가 가장 낮은 종목부터 한 단위씩 더 산다
  * (목표와의 차이 합이 줄어들 때만 — 예수금 목표가 있으면 예수금 차이도 함께).
  */
-export function buyOnly(view: AllocationView, inputKrw: number, useCash = false): BuyPlan {
+export function buyOnly(view: AllocationView, inputKrw: number, useCash = false, poolInputs: ReadonlyMap<number, number> = new Map()): BuyPlan {
+  // 계좌 간 이체 묶음을 나눴으면 (v2.24) 묶음마다 넣을 돈 (inputKrw 는 쓰지 않음)
+  if (isSplit(view)) return buyByPool(view, poolInputs, useCash);
   // 현재 예수금도 쓰면: 계산에 쓰는 돈 = 넣을 돈 + 예수금, 예수금 줄의 지금 값은 0 으로 (모두 매수에 쓸 돈으로 옮김)
   const cashUsed = useCash ? Math.max(0, view.cashKrw) : 0;
   const amountKrw = Math.max(0, inputKrw) + cashUsed;
@@ -365,19 +428,55 @@ export function buyOnly(view: AllocationView, inputKrw: number, useCash = false)
   if (amountKrw <= 0) return { trades: [], leftoverKrw: 0, poolKrw: 0, cashUsedKrw: 0 };
   // 목표 합계는 "지금 매수 안 함" 종목까지 포함한 원래 목표 기준 (나머지 종목의 목표를 부풀리지 않는다)
   const sum = view.rows.reduce((s, r) => s + r.targetWeight, 0);
-  const noBuy = new Set(view.target.noBuy);
-  const target = view.target;
-  // 자산군 (v2.23): 비율 방식은 묶인 종목을 낱개 종목(목표 = 자산군 목표 × 비율)으로 펼치고, 우선순위 방식은 자산군 하나로 산 뒤 나눈다
-  const rows = view.rows
-    .flatMap((r) => (!r.group ? [r] : groupBuyBy(r.group) === 'RATIO' ? (r.members ?? []) : buyable(target, r).length > 0 ? [r] : []))
-    .filter((r) => r.targetWeight > 0 && !noBuy.has(r.key));
+  const rows = buyRows(view, () => true);
   const buySum = rows.reduce((s, r) => s + r.targetWeight, 0);
   if (rows.length === 0 || sum <= 0 || buySum <= 0) return { trades: [], leftoverKrw: amountKrw, poolKrw: amountKrw, cashUsedKrw: cashUsed };
   // 예수금이 이미 합계에 들어 있으면(비중에 포함) 옮겨도 합계는 그대로, 아니면 쓰는 예수금만큼 늘어난다
   const newTotal = view.totalKrw + Math.max(0, inputKrw) + (cashInTotal ? 0 : cashUsed);
-  const goal = (r: AllocationRow) => Math.max(1e-9, (r.targetWeight / sum) * newTotal);
+  const [buys, rest] = fillBuy(view.target, rows, (r) => Math.max(1e-9, (r.targetWeight / sum) * newTotal), valueOf, amountKrw);
+  let leftover = rest;
+  const trades = buys.map(([r, a]) => suggestion(view.target, r, a));
+  // 예수금 목표가 있으면 남은 돈은 예수금으로 (그 경우 "남는 돈"은 0)
+  const cashRow = rows.find((r) => r.isCash);
+  if (cashRow) {
+    trades.push(suggestion(view.target, cashRow, leftover));
+    leftover = 0;
+  }
+  return { trades: trades.filter((t) => t.amountKrw >= 0.5), leftoverKrw: leftover, poolKrw: amountKrw, cashUsedKrw: cashUsed };
+}
+
+/**
+ * 매수 계산기에서 살 줄: 자산군 (v2.23) 비율 방식은 묶인 종목을 낱개 종목(목표 = 자산군 목표 × 비율)으로 펼치고,
+ * 우선순위 방식은 자산군 하나로 산 뒤 나눈다. canBuy 로 살 수 있는 종목만 (이체 묶음, v2.24).
+ */
+function buyRows(view: AllocationView, canBuy: (r: AllocationRow) => boolean): AllocationRow[] {
+  const target = view.target;
+  const noBuy = new Set(target.noBuy);
+  return view.rows
+    .flatMap((r): AllocationRow[] => {
+      if (r.isCash) return [r];
+      if (!r.group) return canBuy(r) ? [r] : [];
+      if (groupBuyBy(r.group) === 'RATIO') return (r.members ?? []).filter(canBuy);
+      const copy = { ...r, members: (r.members ?? []).filter(canBuy) };
+      return buyable(target, copy).length > 0 ? [copy] : [];
+    })
+    .filter((r) => r.targetWeight > 0 && !noBuy.has(r.key));
+}
+
+/**
+ * 채운 정도 기준으로 amount 를 rows 에 나눠 산다 (목표 금액 goal, 지금 금액 valueOf).
+ * 매수 단위로 내린 뒤 남은 돈으로 한 단위씩 더 사고, 우선순위 자산군은 우선 순서대로 나눈다. [종목별 살 금액, 남은 돈].
+ */
+function fillBuy(
+  target: AllocationTarget,
+  rows: AllocationRow[],
+  goal: (r: AllocationRow) => number,
+  valueOf: (r: AllocationRow) => number,
+  amount: number,
+): [[AllocationRow, number][], number] {
+  if (rows.length === 0 || amount <= 0) return [[], Math.max(0, amount)];
   // 모두 같은 채운 정도(level)까지: 종목별 살 금액 = max(0, level × 목표 금액 − 지금 평가금)
-  const level = fillLevel(rows.map((r) => [goal(r), valueOf(r)] as const), amountKrw);
+  const level = fillLevel(rows.map((r) => [goal(r), valueOf(r)] as const), amount);
   const ideal = new Map<AllocationRow, number>(rows.map((r) => [r, Math.max(0, level * goal(r) - valueOf(r))]));
   // 매수 단위로 내림 (단위를 모르면 그대로). 예수금은 "사고 남은 돈"이라 마지막에 남은 돈으로 정한다.
   const stocks = rows.filter((r) => !r.isCash);
@@ -386,7 +485,7 @@ export function buyOnly(view: AllocationView, inputKrw: number, useCash = false)
     const us = buyable(target, r).map((m) => unitOf(target, m));
     return us.some((u) => u === null) ? null : Math.min(...(us as number[]));
   };
-  const units = new Map(stocks.map((r) => [r, r.group ? groupUnit(r) : unitOf(view.target, r)]));
+  const units = new Map(stocks.map((r) => [r, r.group ? groupUnit(r) : unitOf(target, r)]));
   const buys = new Map(
     stocks.map((r) => {
       const u = units.get(r) ?? null;
@@ -394,7 +493,7 @@ export function buyOnly(view: AllocationView, inputKrw: number, useCash = false)
       return [r, u === null ? raw : Math.floor(raw / u + 1e-9) * u];
     }),
   );
-  let leftover = amountKrw - [...buys.values()].reduce((s, b) => s + b, 0);
+  let leftover = amount - [...buys.values()].reduce((s, b) => s + b, 0);
   const cashRow = rows.find((r) => r.isCash) ?? null;
   // 남은 돈으로 한 단위 더 사기: 목표와의 차이 합이 줄어들 때만, 채운 정도가 가장 낮은(목표 대비 가장 부족한) 종목부터
   const need = (r: AllocationRow, bought: number) => goal(r) - (valueOf(r) + bought);
@@ -427,29 +526,74 @@ export function buyOnly(view: AllocationView, inputKrw: number, useCash = false)
     leftover -= u;
   }
   leftover = Math.max(0, leftover);
-  const trades: TradeSuggestion[] = [];
+  const out: [AllocationRow, number][] = [];
   for (const r of stocks) {
     if (r.group) {
       // 우선순위대로 나누고, 단위 때문에 못 쓴 돈은 남는 돈으로
       const [split, rest] = priorityBuy(target, r, buys.get(r)!);
-      for (const [m, a] of split) trades.push(suggestion(target, m, a));
+      for (const e of split) out.push(e);
       leftover += rest;
     } else {
-      trades.push(suggestion(view.target, r, buys.get(r)!));
+      out.push([r, buys.get(r)!]);
     }
   }
-  // 예수금 목표가 있으면 남은 돈은 예수금으로 (그 경우 "남는 돈"은 0)
-  if (cashRow) {
-    trades.push(suggestion(view.target, cashRow, leftover));
-    leftover = 0;
+  return [out, leftover];
+}
+
+/**
+ * 이체 묶음을 나눴을 때의 매수 (v2.24, core buyByPool): 목표 금액은 합친 기준, 묶음마다 그 묶음 돈(넣을 돈 + 쓰는 예수금)으로
+ * 그 묶음에서 살 수 있는 종목만 산다. 살 수 있는 종목이 적은 묶음부터, 앞 묶음이 산 금액은 뒤 묶음 계산에 반영.
+ */
+function buyByPool(view: AllocationView, poolInputs: ReadonlyMap<number, number>, useCash: boolean): BuyPlan {
+  const target = view.target;
+  const pools = view.pools ?? [];
+  const sum = view.rows.reduce((s, r) => s + r.targetWeight, 0);
+  const cashInTotal = view.rows.some((r) => r.isCash);
+  const input = (p: AllocationPool) => Math.max(0, poolInputs.get(p.id) ?? 0);
+  const cashOf = (p: AllocationPool) => (useCash ? Math.max(0, p.cashKrw) : 0);
+  const pool = pools.reduce((s, p) => s + input(p) + cashOf(p), 0);
+  const cashUsed = pools.reduce((s, p) => s + cashOf(p), 0);
+  if (pool <= 0) return { trades: [], leftoverKrw: 0, poolKrw: 0, cashUsedKrw: 0 };
+  if (sum <= 0) return { trades: [], leftoverKrw: pool, poolKrw: pool, cashUsedKrw: cashUsed, leftoverByPool: new Map(pools.map((p) => [p.id, input(p) + cashOf(p)])) };
+  const newTotal = view.totalKrw + pools.reduce((s, p) => s + input(p), 0) + (cashInTotal ? 0 : cashUsed);
+  const goal = (r: AllocationRow) => Math.max(1e-9, (r.targetWeight / sum) * newTotal);
+  const bought = new Map<string, number>();
+  // 예수금 줄의 지금 값: 예수금을 쓰면 0 에서 시작해 묶음마다 남긴 돈이 쌓인다
+  let cashKept = useCash ? 0 : view.rows.find((r) => r.isCash)?.valueKrw ?? 0;
+  const valueOf = (r: AllocationRow): number =>
+    r.isCash ? cashKept
+      // 자산군은 다른 묶음에서 산 종목까지 (이 묶음의 줄은 살 수 있는 종목만 남겨 둔 것이라 묶인 종목 전체로)
+      : r.group ? r.valueKrw + r.group.members.reduce((s, k) => s + (bought.get(k) ?? 0), 0)
+        : r.valueKrw + (bought.get(r.key) ?? 0);
+  const trades: TradeSuggestion[] = [];
+  const leftovers = new Map<number, number>();
+  const count = (p: AllocationPool) => buyRows(view, (r) => canBuyIn(r, p)).filter((r) => !r.isCash).length;
+  const order = pools.map((p) => [p, count(p)] as const).sort((a, b) => a[1] - b[1]).map(([p]) => p);
+  for (const p of order) {
+    const rows = buyRows(view, (r) => canBuyIn(r, p));
+    const [buys, rest] = fillBuy(target, rows, goal, valueOf, input(p) + cashOf(p));
+    for (const [r, a] of buys) {
+      if (a >= 0.5) trades.push({ ...suggestion(target, r, a), pool: p.id });
+      bought.set(r.key, (bought.get(r.key) ?? 0) + a);
+    }
+    const cashRow = rows.find((r) => r.isCash);
+    if (cashRow) {
+      // 예수금 목표가 있으면 남은 돈은 그 묶음의 예수금으로
+      if (rest >= 0.5) trades.push({ ...suggestion(target, cashRow, rest), pool: p.id });
+      leftovers.set(p.id, 0);
+    } else {
+      leftovers.set(p.id, rest);
+    }
+    cashKept += rest;
   }
-  return { trades: trades.filter((t) => t.amountKrw >= 0.5), leftoverKrw: leftover, poolKrw: amountKrw, cashUsedKrw: cashUsed };
+  return { trades, leftoverKrw: [...leftovers.values()].reduce((s, v) => s + v, 0), poolKrw: pool, cashUsedKrw: cashUsed, leftoverByPool: leftovers };
 }
 
 /** 사고팔아 정확히 맞추기: 종목별 목표 × 합계 − 평가금 (+ 사기, − 팔기), 매수 단위로 0 쪽 내림. */
 export function rebalance(view: AllocationView, tax: TaxLimit | null = null): RebalancePlan {
   const sum = view.rows.reduce((s, r) => s + r.targetWeight, 0);
   if (sum <= 0) return { trades: [], tax: null };
+  if (isSplit(view)) return rebalanceByPool(view, tax, sum);
   const noBuy = new Set(view.target.noBuy);
   const amounts = new Map<AllocationRow, number>();
   for (const r of view.rows) {
@@ -461,6 +605,124 @@ export function rebalance(view: AllocationView, tax: TaxLimit | null = null): Re
   const result = tax ? limitOverseasGain(view, amounts, tax) : null;
   const trades = [...amounts].map(([r, a]) => suggestion(view.target, r, a)).filter((s) => Math.abs(s.amountKrw) >= 0.5);
   return { trades, tax: result };
+}
+
+/**
+ * 이체 묶음을 나눴을 때의 사고팔기 (v2.24, core rebalanceByPool): 합친 기준으로 팔 종목·금액을 정하고 (양도세 한도 먼저),
+ * 그 종목을 가진 묶음에서 묶음별 평가금 비율로 나눠 판다. 묶음마다 판 돈(예수금이 목표보다 많으면 그 차이도)으로
+ * 그 묶음에서 살 수 있는 부족 종목을 덜 채운 것부터 산다. 다 못 채운 종목·남는 돈은 따로 알린다.
+ */
+function rebalanceByPool(view: AllocationView, tax: TaxLimit | null, sum: number): RebalancePlan {
+  const target = view.target;
+  const pools = view.pools ?? [];
+  const noBuy = new Set(target.noBuy);
+  const goalOf = (r: AllocationRow) => (r.targetWeight / sum) * view.totalKrw;
+  const sells = new Map<AllocationRow, number>();
+  const wants: AllocationRow[] = [];
+  let cashDelta = 0;
+  for (const r of view.rows) {
+    if (noBuy.has(r.key)) continue;
+    const delta = goalOf(r) - r.valueKrw;
+    if (r.isCash) cashDelta = delta;
+    else if (delta < 0 && r.group) {
+      for (const [m, a] of groupTrades(target, r, goalOf(r), delta)) if (a < 0) sells.set(m, a);
+    } else if (delta < 0) {
+      const a = floorUnit(target, r, delta);
+      if (a < -0.5) sells.set(r, a);
+    } else if (delta > 0.5) wants.push(r);
+  }
+  const taxResult = tax ? limitOverseasGain(view, sells, tax) : null;
+  // 팔기: 그 종목을 가진 묶음에서 묶음별 평가금 비율로
+  const trades: TradeSuggestion[] = [];
+  const budget = new Map(pools.map((p) => [p.id, 0]));
+  for (const [r, a] of sells) {
+    const held = pools.map((p) => [p, valueIn(r, p)] as const).filter(([, v]) => v > 0);
+    const total = held.reduce((s, [, v]) => s + v, 0);
+    if (total <= 0) continue;
+    for (const [p, v] of held) {
+      const part = floorUnit(target, r, (a * v) / total);
+      if (part < -0.5) {
+        trades.push({ ...suggestion(target, r, part), pool: p.id });
+        budget.set(p.id, budget.get(p.id)! - part);
+      }
+    }
+  }
+  const cashRow = view.rows.find((r) => r.isCash);
+  if (cashRow && cashDelta < 0) {
+    // 예수금이 목표보다 많으면 그 차이를 묶음 예수금 비율로 쓸 수 있다
+    const total = pools.reduce((s, p) => s + valueIn(cashRow, p), 0);
+    if (total > 0) for (const p of pools) budget.set(p.id, budget.get(p.id)! - (cashDelta * valueIn(cashRow, p)) / total);
+  } else if (cashDelta > 0) {
+    // 예수금을 늘려야 하면 판 돈 중 그만큼은 남긴다
+    const total = [...budget.values()].reduce((s, v) => s + v, 0);
+    if (total > 0) for (const [k, v] of budget) budget.set(k, v * Math.max(0, 1 - cashDelta / total));
+  }
+  // 사기: 살 수 있는 종목이 적은 묶음부터, 묶음마다 덜 채운 종목부터
+  const bought = new Map<string, number>();
+  const remaining = new Map(wants.map((r) => [r, goalOf(r) - r.valueKrw]));
+  const leftovers = new Map<number, number>();
+  const current = (r: AllocationRow) => r.valueKrw + (bought.get(r.key) ?? 0);
+  const buy = (p: AllocationPool, r: AllocationRow, want: number): number => {
+    if (want <= 0.5) return 0;
+    let parts: Map<AllocationRow, number>;
+    if (!r.group) {
+      parts = new Map([[r, floorUnit(target, r, want)]]);
+    } else {
+      const g = r.group;
+      const members = (r.members ?? []).filter((m) => canBuyIn(m, p) && !noBuy.has(m.key));
+      if (groupBuyBy(g) === 'RATIO') {
+        const items = members.filter((m) => groupRatio(g, m.key) > 0);
+        const goal = goalOf(r);
+        const level = fillLevel(items.map((m) => [Math.max(1e-9, goal * groupRatio(g, m.key)), m.valueKrw + (bought.get(m.key) ?? 0)] as const), want);
+        parts = new Map(items.map((m) => [m, floorUnit(target, m, Math.max(0, level * goal * groupRatio(g, m.key) - m.valueKrw - (bought.get(m.key) ?? 0)))]));
+      } else {
+        parts = priorityBuy(target, { ...r, members }, want)[0];
+      }
+    }
+    let spent = 0;
+    for (const [m, a] of parts) {
+      if (a < 0.5) continue;
+      trades.push({ ...suggestion(target, m, a), pool: p.id });
+      if (m.key !== r.key) bought.set(m.key, (bought.get(m.key) ?? 0) + a);
+      spent += a;
+    }
+    bought.set(r.key, (bought.get(r.key) ?? 0) + spent);
+    remaining.set(r, remaining.get(r)! - spent);
+    return spent;
+  };
+  const order = pools.map((p) => [p, wants.filter((r) => canBuyIn(r, p)).length] as const).sort((a, b) => a[1] - b[1]).map(([p]) => p);
+  for (const p of order) {
+    let money = budget.get(p.id)!;
+    const rows = wants.filter((r) => canBuyIn(r, p) && remaining.get(r)! > 0.5);
+    if (rows.length > 0 && money > 0.5) {
+      const amount = Math.min(money, rows.reduce((s, r) => s + remaining.get(r)!, 0));
+      const level = fillLevel(rows.map((r) => [Math.max(1e-9, goalOf(r)), current(r)] as const), amount);
+      for (const r of rows) money -= buy(p, r, Math.min(remaining.get(r)!, Math.max(0, level * goalOf(r) - current(r)), money));
+      // 단위 때문에 남은 돈으로 한 단위씩 더 (반 단위 이상 모자란 종목, 덜 채운 것부터)
+      for (let guard = 0; guard < 10_000; guard++) {
+        let pick: [AllocationRow, number] | null = null;
+        let best = -Infinity;
+        for (const r of rows) {
+          if (r.group) continue;
+          const u = unitOf(target, r);
+          const rem = remaining.get(r)!;
+          if (u === null || u > money + 1e-9 || rem < u / 2) continue;
+          if (rem / Math.max(1e-9, goalOf(r)) > best) {
+            best = rem / Math.max(1e-9, goalOf(r));
+            pick = [r, u];
+          }
+        }
+        if (pick === null) break;
+        money -= buy(p, pick[0], pick[1]);
+      }
+    }
+    leftovers.set(p.id, Math.max(0, money));
+  }
+  const unfilled: [AllocationRow, number][] = [...remaining].filter(([r, rem]) => {
+    const u = r.group ? null : unitOf(target, r);
+    return rem > 0.5 && (u === null || rem >= u);
+  });
+  return { trades: trades.filter((t) => Math.abs(t.amountKrw) >= 0.5), tax: taxResult, unfilled, leftoverByPool: leftovers };
 }
 
 /**
@@ -579,4 +841,8 @@ export interface TaxResult {
 export interface RebalancePlan {
   trades: TradeSuggestion[];
   tax: TaxResult | null;
+  /** 이체 묶음을 나눴을 때 (v2.24): 계좌 사이에 옮길 수 없어 다 채우지 못한 [종목, 금액] */
+  unfilled?: [AllocationRow, number][];
+  /** 이체 묶음을 나눴을 때: 묶음별로 쓰지 못하고 남는 돈 */
+  leftoverByPool?: Map<number, number>;
 }

@@ -306,6 +306,11 @@ export function toAllocationTarget(id: string, d: Data): AllocationTarget | null
     prices: numberMap(d.prices),
     noBuy: Array.isArray(d.noBuy) ? d.noBuy.filter((x): x is string => typeof x === 'string') : [],
     ...(d.groups && typeof d.groups === 'object' && !Array.isArray(d.groups) ? { groups: toGroups(d.groups as Data) } : {}),
+    // 계좌 간 이체 묶음·살 수 있는 계좌 (v2.24): 있을 때만
+    ...(d.pools && typeof d.pools === 'object' && !Array.isArray(d.pools) ? { pools: numberMap(d.pools) } : {}),
+    ...(d.buyIn && typeof d.buyIn === 'object' && !Array.isArray(d.buyIn)
+      ? { buyIn: Object.fromEntries(Object.entries(d.buyIn as Data).map(([k, v]) => [k, Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []])) }
+      : {}),
   };
 }
 
