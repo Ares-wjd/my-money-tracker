@@ -83,6 +83,8 @@ class SecureStore(context: Context) {
         const val KIS_LINKED_ACCOUNT_ID = "kis_linked_account_id"
         const val KIS_SYNC_START = "kis_sync_start"
         const val KIS_LAST_SYNC = "kis_last_sync"
+        /** 마지막 불러오기 때 한투 잔고에 없는데 앱 수량이 남은 종목 id (쉼표로 구분, v2.28 데이터 점검용). */
+        const val KIS_MISSING_HOLDINGS = "kis_missing_holdings"
         const val EXIM_KEY = "exim_key"
     }
 }

@@ -78,6 +78,8 @@ data class ApiStatus(
     val linkedAccountId: String? = null,
     val syncStart: LocalDate? = null,
     val lastSync: LocalDate? = null,
+    /** 마지막 불러오기 때 한투 잔고에 없는데 앱 수량이 남은 종목 id (v2.28, 데이터 점검). */
+    val kisMissingHoldings: Set<String> = emptySet(),
 ) {
     val hasKis: Boolean get() = kisKeyHint != null
     val hasExim: Boolean get() = eximKeyHint != null

@@ -29,6 +29,10 @@ data class KisSyncResult(
     val removedBadInbound: Int = 0,
     /** 필요 없어져 지운 수량 맞춤 수: 오늘 만든 것 중 더는 필요 없는 것 + 파는 수량이 0인 지난 매도 (v2.26). */
     val removedEmptyAdjustments: Int = 0,
+    /** 한투 잔고에 없는데 앱 수량이 남은 종목 id (v2.28: 기록을 만들지 않고 데이터 점검에 알린다). */
+    val missingHoldings: List<String> = emptyList(),
+    /** 해외 잔고를 받아 해외 종목도 [missingHoldings] 를 확인했는지 (v2.28). */
+    val overseasBalanceChecked: Boolean = true,
     /** 해외 체결 내역 조회가 실패했는지 (v2.25: 이때는 마지막 불러온 날을 바꾸지 않는다). */
     val overseasFailed: Boolean = false,
     /** 한투 원화 예수금 (D+2). */
@@ -284,34 +288,13 @@ class KisSyncService(
         }
         val balanceKeys = (domesticBalance.holdings + overseasBalance?.holdings.orEmpty())
             .map { MarketKeys.key(it.market, it.code) }.toSet()
-        // 한투 잔고에 없는 종목(전량 매도)인데 앱에 수량이 남았으면 0주로 맞춘다 (v2.25, 예전에는 안내만 해서 차이가 남았다)
-        accountHoldings.filter { it.code.isNotBlank() && MarketKeys.key(it.market, it.code) !in balanceKeys }.forEach { holding ->
-            if (holding.market != Market.KR && overseasBalance == null) return@forEach
-            val adjustId = "$ADJUST_PREFIX${todayKey}_${holding.id}".sanitizeId()
-            val related = (current + newRecords).filter { it.holdingId == holding.id && it.id != adjustId }
-            val position = PortfolioCalculator.position(holding, related)
-            if (position.quantity <= QUANTITY_EPSILON) return@forEach
-            if (lastSync == null) {
-                warnings += "${holding.name}: 한투 잔고에는 없는데 앱에는 ${position.quantity}주가 있습니다. 기록을 확인하세요."
-                return@forEach
-            }
-            // 단가 = 그 종목의 마지막 한투 매도 단가 (없으면 앱 평균단가 → 이 매도로는 손익이 생기지 않음)
-            val lastSell = related.filter { it.type == RecordType.SELL && it.externalId?.startsWith("KIS:") == true }
-                .maxWithOrNull(compareBy({ it.date }, { it.createdAt }))
-            newRecords += Record(
-                id = adjustId,
-                accountId = account.id,
-                type = RecordType.SELL,
-                date = today,
-                holdingId = holding.id,
-                quantity = position.quantity,
-                price = lastSell?.price?.takeIf { it > 0 } ?: position.averagePrice,
-                externalId = "KIS:adjust",
-                memo = "한투 잔고 기준 수량 맞춤 (전량 매도·누락 체결)",
-                createdAt = System.currentTimeMillis(),
-            )
-            quantityAdjustments++
-        }
+        // 한투 잔고에 없는 종목(전량 매도)인데 앱에 수량이 남았으면 기록을 만들지 않고 데이터 점검에 알린다 (v2.28).
+        // 오늘 날짜·추정 단가로 매도를 넣으면 실제 매도일·단가와 달라서다 (v2.25~v2.27 은 수량 맞춤 매도를 만들었다).
+        val missingHoldings = accountHoldings.filter { holding ->
+            holding.code.isNotBlank() && MarketKeys.key(holding.market, holding.code) !in balanceKeys &&
+                (holding.market == Market.KR || overseasBalance != null) &&
+                PortfolioCalculator.position(holding, (current + newRecords).filter { it.holdingId == holding.id }).quantity > QUANTITY_EPSILON
+        }.map { it.id }
 
         newRecords.forEach { repository.saveRecord(it) }
         // 오늘 만든 수량 맞춤이 더는 필요 없으면 지운다 (예: 처음부터 다시 맞추기로 실제 기록이 고쳐짐, v2.25).
@@ -319,7 +302,9 @@ class KisSyncService(
         val byId = accountHoldings.associateBy { it.id }
         val staleAdjustments = records.filter { r ->
             r.accountId == account.id && r.id.startsWith("$ADJUST_PREFIX${todayKey}_") && newRecords.none { it.id == r.id } &&
-                byId[r.holdingId]?.let { it.market == Market.KR || overseasBalance != null } == true
+                byId[r.holdingId]?.let {
+                    (it.market == Market.KR || overseasBalance != null) && MarketKeys.key(it.market, it.code) in balanceKeys
+                } == true
         }.also { stale -> stale.forEach { repository.deleteRecord(it.id) } }
             .map { it.id }.toSet()
 
@@ -350,6 +335,8 @@ class KisSyncService(
             removedBadInbound = badInbound.size,
             removedEmptyAdjustments = staleAdjustments.size + emptyAdjustments.size,
             overseasFailed = overseasFailed,
+            missingHoldings = missingHoldings,
+            overseasBalanceChecked = overseasBalance != null,
             createdHoldings = createdHoldings,
             initialPositions = initialPositions,
             quantityAdjustments = quantityAdjustments,

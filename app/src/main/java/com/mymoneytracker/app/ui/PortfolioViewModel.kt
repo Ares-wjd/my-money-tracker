@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -85,7 +86,8 @@ class PortfolioViewModel(application: Application, uid: String) : AndroidViewMod
         baseData,
         repository.settings(),
         marketRepository.snapshot(),
-    ) { (accounts, holdings, records), settings, market ->
+        api.status.map { it.kisMissingHoldings }.distinctUntilChanged(),
+    ) { (accounts, holdings, records), settings, market, brokerMissing ->
         val fx = market.latestUsdKrw()?.second ?: settings.manualUsdKrw
         val summary = PortfolioCalculator.summarize(
             accounts, holdings, records, fx,
@@ -98,7 +100,7 @@ class PortfolioViewModel(application: Application, uid: String) : AndroidViewMod
             settings = settings,
             market = market,
             summary = summary,
-            checks = DataCheck.check(accounts, holdings, records, summary, market, LocalDate.now()),
+            checks = DataCheck.check(accounts, holdings, records, summary, market, LocalDate.now(), brokerMissing),
         )
     }
         .flowOn(Dispatchers.Default)
@@ -404,6 +406,10 @@ class PortfolioViewModel(application: Application, uid: String) : AndroidViewMod
                 if (!result.overseasFailed) api.markSynced()
                 result.currentPrices.forEach { (key, price) -> marketRepository.saveLatest(key, price, persist = false) }
                 saveBrokerCash(account.id, result.brokerCashKrw, result.brokerCashUsd)
+                // 한투 잔고에 없는 종목 (v2.28, 데이터 점검): 해외 잔고를 받지 못했으면 해외 종목은 전 목록을 유지한다
+                val keptOverseas = if (result.overseasBalanceChecked) emptySet() else
+                    status.kisMissingHoldings.filter { id -> current.holdings.firstOrNull { it.id == id }?.market?.let { it != Market.KR } == true }.toSet()
+                api.saveMissingHoldings(result.missingHoldings.toSet() + keptOverseas)
                 buildString {
                     append("한투에서 체결 ${result.importedTrades}건을 불러왔습니다.")
                     if (result.createdHoldings > 0) append(" 새 종목 ${result.createdHoldings}개.")
@@ -416,6 +422,9 @@ class PortfolioViewModel(application: Application, uid: String) : AndroidViewMod
                     if (result.removedBadInbound > 0) append(" 수량 맞춤 매도에 잘못 붙은 입고 ${result.removedBadInbound}건을 지웠습니다.")
                     if (result.removedEmptyAdjustments > 0) append(" 필요 없어진 수량 맞춤 ${result.removedEmptyAdjustments}건을 지웠습니다.")
                     if (result.overseasFailed) append("\n해외 체결 내역을 받지 못해 마지막 불러온 날은 그대로 두었습니다 (다음에 다시 받음).")
+                    if (result.missingHoldings.isNotEmpty()) {
+                        append("\n한투 잔고에 없는데 앱에 수량이 남은 종목 ${result.missingHoldings.size}개: 데이터 점검에서 확인하세요.")
+                    }
                     if (result.removedCashAdjustments > 0) {
                         append(" 예전에 자동으로 만든 예수금 조정 ${result.removedCashAdjustments}건을 지웠습니다.")
                     }

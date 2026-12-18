@@ -40,6 +40,10 @@ object DataCheck {
             Level.ERROR, Target.RECORD, "주인 없는 기록",
             "지운 계좌·종목을 가리키는 기록이라 일부 계산(예수금 등)에만 섞이거나 빠져 숫자가 맞지 않을 수 있습니다.",
         ),
+        BROKER_MISSING(
+            Level.ERROR, Target.HOLDING, "한투 잔고에 없는 종목",
+            "앱에는 이 종목이 남아 있어 평가금·수익률·실현손익이 실제와 다르게 보입니다.",
+        ),
         NO_PRICE(
             Level.MISSING, Target.HOLDING, "현재가 없음",
             "이 종목이 평가금에서 빠져 평가금·수익률이 실제보다 낮게 보입니다.",
@@ -91,6 +95,8 @@ object DataCheck {
         summary: PortfolioSummary,
         market: MarketSnapshot,
         today: LocalDate,
+        /** 한투 연결 계좌에서 마지막 불러오기 때 한투 잔고에 없던 종목 id (v2.28, 폰만 안다). */
+        brokerMissing: Set<String> = emptySet(),
     ): List<Issue> {
         val accountName = accounts.associate { it.id to it.name }
         val holdingById = holdings.associateBy { it.id }
@@ -151,6 +157,15 @@ object DataCheck {
                 if (v.position.quantity <= 0) continue
                 val h = v.holding
                 val where = "${a.account.name} · ${h.name}"
+                if (h.id in brokerMissing) {
+                    val unit = h.assetType.unit
+                    out += Issue(
+                        "BROKER_MISSING:${h.id}", Kind.BROKER_MISSING,
+                        "$where · 앱 ${MoneyFormat.decimal(v.position.quantity)}$unit, 한투 잔고 0$unit · " +
+                            "매도 기록이 빠진 것 같아요 (소수점 매도 등 체결 내역에 없는 매매)",
+                        accountId = a.account.id, holdingId = h.id,
+                    )
+                }
                 val price = v.price
                 if (price == null) {
                     out += Issue("NO_PRICE:${h.id}", Kind.NO_PRICE, where, accountId = a.account.id, holdingId = h.id)

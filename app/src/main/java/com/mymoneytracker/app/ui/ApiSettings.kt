@@ -33,6 +33,7 @@ class ApiSettings(
         linkedAccountId = store.get(SecureStore.KIS_LINKED_ACCOUNT_ID),
         syncStart = store.get(SecureStore.KIS_SYNC_START)?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
         lastSync = store.get(SecureStore.KIS_LAST_SYNC)?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+        kisMissingHoldings = store.get(SecureStore.KIS_MISSING_HOLDINGS).orEmpty().split(',').filter { it.isNotBlank() }.toSet(),
     )
 
     private fun hint(value: String): String = if (value.length <= 4) "••••" else value.take(4) + "••••"
@@ -155,12 +156,19 @@ class ApiSettings(
         if (_status.value.linkedAccountId != accountId) return
         store.put(SecureStore.KIS_LINKED_ACCOUNT_ID, null)
         store.put(SecureStore.KIS_LAST_SYNC, null)
+        store.put(SecureStore.KIS_MISSING_HOLDINGS, null)
         _status.value = read()
     }
 
     /** 한투 체결을 오늘까지 불러왔다고 기록한다 (다음에는 이 날짜 이후만). */
     fun markSynced() {
         store.put(SecureStore.KIS_LAST_SYNC, LocalDate.now().toString())
+    }
+
+    /** 한투 잔고에 없는데 앱 수량이 남은 종목 목록을 바꾼다 (v2.28, 데이터 점검). */
+    fun saveMissingHoldings(ids: Set<String>) {
+        store.put(SecureStore.KIS_MISSING_HOLDINGS, ids.sorted().joinToString(",").ifEmpty { null })
+        _status.value = read()
     }
 
     /** 이 기기에 저장된 API 키·연결 정보를 모두 지운다 (탈퇴할 때). */
