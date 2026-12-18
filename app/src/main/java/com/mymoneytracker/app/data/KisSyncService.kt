@@ -23,6 +23,10 @@ data class KisSyncResult(
     val reorderedRecords: Int = 0,
     /** 체결 중에 불러와 수량·단가가 달랐던 기록을 한투 값으로 고친 수 (v2.25). */
     val updatedRecords: Int = 0,
+    /** 짝 매도 바로 앞으로 순서를 다시 맞춘 입고 기록 수 (v2.26). */
+    val movedInbound: Int = 0,
+    /** 필요 없어져 지운 수량 맞춤 수: 오늘 만든 것 중 더는 필요 없는 것 + 파는 수량이 0인 지난 매도 (v2.26). */
+    val removedEmptyAdjustments: Int = 0,
     /** 해외 체결 내역 조회가 실패했는지 (v2.25: 이때는 마지막 불러온 날을 바꾸지 않는다). */
     val overseasFailed: Boolean = false,
     /** 한투 원화 예수금 (D+2). */
@@ -159,7 +163,17 @@ class KisSyncService(
         }
         reordered.forEach { (id, createdAt) -> repository.setRecordCreatedAt(id, createdAt) }
         updated.values.forEach { repository.saveRecord(it) }
-        val current = records.map { r -> updated[r.id] ?: reordered[r.id]?.let { r.copy(createdAt = it) } ?: r }
+        val synced = records.map { r -> updated[r.id] ?: reordered[r.id]?.let { r.copy(createdAt = it) } ?: r }
+        // 입고 기록은 짝 매도 바로 앞 (v2.26): 만들 때 한 번만 정하면, 뒤에 매도 시각이 바뀌었을 때 입고가 매도 뒤로 밀린다
+        val syncedById = synced.associateBy { it.id }
+        val movedInbound = synced.mapNotNull { r ->
+            if (r.accountId != account.id || r.externalId != "KIS:in" || !r.id.startsWith(INBOUND_PREFIX)) return@mapNotNull null
+            val sell = syncedById[r.id.removePrefix(INBOUND_PREFIX)]?.takeIf { it.type == RecordType.SELL } ?: return@mapNotNull null
+            val at = maxOf(1L, sell.createdAt - 1)
+            if (r.createdAt == at) null else r.id to at
+        }.toMap()
+        movedInbound.forEach { (id, at) -> repository.setRecordCreatedAt(id, at) }
+        val current = synced.map { r -> movedInbound[r.id]?.let { r.copy(createdAt = it) } ?: r }
 
         // 체결 내역에 없는 입고 (이벤트·이전 등, v2.12): 보유 수량이 모자란 한투 매도 중 같은 날 뒤에 매수가 없는 것 → 그 앞에 0원 입고
         var inbound = 0
@@ -168,7 +182,7 @@ class KisSyncService(
             val sell = short.record
             if (sell.accountId != account.id || sell.externalId?.startsWith("KIS:") != true) return@forEach
             if (PortfolioCalculator.buyFirstOrder(current + newRecords, sell) != null) return@forEach
-            val id = "kis_in_${sell.id}".sanitizeId()
+            val id = "$INBOUND_PREFIX${sell.id}".sanitizeId()
             val shortfall = sell.quantity - short.held
             if (id in existingIds || shortfall <= QUANTITY_EPSILON) return@forEach
             newRecords += Record(
@@ -291,10 +305,25 @@ class KisSyncService(
         // 오늘 만든 수량 맞춤이 더는 필요 없으면 지운다 (예: 처음부터 다시 맞추기로 실제 기록이 고쳐짐, v2.25).
         // 해외 잔고를 받지 못했으면 해외 종목은 건드리지 않는다.
         val byId = accountHoldings.associateBy { it.id }
-        records.filter { r ->
+        val staleAdjustments = records.filter { r ->
             r.accountId == account.id && r.id.startsWith("kis_adj_${todayKey}_") && newRecords.none { it.id == r.id } &&
                 byId[r.holdingId]?.let { it.market == Market.KR || overseasBalance != null } == true
-        }.forEach { repository.deleteRecord(it.id) }
+        }.also { stale -> stale.forEach { repository.deleteRecord(it.id) } }
+            .map { it.id }.toSet()
+
+        // 파는 수량이 0인 지난 수량 맞춤 매도는 지운다 (v2.26, 예: 입고 순서가 바로잡혀 필요 없어짐). 지워도 수량·손익은 같다.
+        // 해외 체결·잔고를 받지 못했으면 해외 종목은 건드리지 않는다.
+        val newIds = newRecords.map { it.id }.toSet()
+        val finalRecords = (current.filter { it.id !in newIds } + newRecords)
+            .filter { it.accountId == account.id && it.id !in staleAdjustments }
+        val emptyAdjustments = PortfolioCalculator.shortSells(finalRecords)
+            .filter { short ->
+                val r = short.record
+                r.externalId == "KIS:adjust" && r.id !in newIds && short.held <= QUANTITY_EPSILON &&
+                    byId[r.holdingId]?.let { it.market == Market.KR || (overseasBalance != null && !overseasFailed) } == true
+            }
+            .map { it.record }
+        emptyAdjustments.forEach { repository.deleteRecord(it.id) }
 
         // 예전 버전이 자동으로 만든 예수금 조정 기록은 지운다 (예수금은 이제 한투 값을 그대로 쓴다).
         val legacyCashAdjustments = records.filter { it.accountId == account.id && it.externalId == "KIS:cash" }
@@ -305,6 +334,8 @@ class KisSyncService(
             inboundRecords = inbound,
             reorderedRecords = reordered.size,
             updatedRecords = updated.size,
+            movedInbound = movedInbound.size,
+            removedEmptyAdjustments = staleAdjustments.size + emptyAdjustments.size,
             overseasFailed = overseasFailed,
             createdHoldings = createdHoldings,
             initialPositions = initialPositions,
@@ -323,12 +354,16 @@ class KisSyncService(
      * 체결마다 입력 시각: 주문일 + 주문시각 (한국 시간 기준 밀리초). 주문시각이 같거나 없으면 그날 안에서 오래된 주문(한투 목록의 뒤쪽)부터 차례로.
      */
     private fun orderTimes(executions: List<KisExecution>): List<Long> {
-        val inDay = mutableMapOf<LocalDate, Int>()
-        val counts = executions.groupingBy { it.date }.eachCount()
+        // 순서 값은 같은 날·같은 시장(국내/해외)·같은 주문 시각끼리만 센다 (v2.26).
+        // 그날 전체 건수로 세면 해외 조회가 실패한 날 국내 기록의 시각이 앞당겨져, 불러올 때마다 시각이 달라졌다.
+        fun groupOf(e: KisExecution) = Triple(e.date, e.market == Market.KR, e.time)
+        val inGroup = mutableMapOf<Triple<LocalDate, Boolean, java.time.LocalTime?>, Int>()
+        val counts = executions.groupingBy { groupOf(it) }.eachCount()
         return executions.map { e ->
-            val position = inDay.merge(e.date, 1, Int::plus)!! - 1
+            val group = groupOf(e)
+            val position = inGroup.merge(group, 1, Int::plus)!! - 1
             val base = e.date.atTime(e.time ?: java.time.LocalTime.MIDNIGHT).atZone(MarketClock.KST).toInstant().toEpochMilli()
-            base + (counts.getValue(e.date) - 1 - position)
+            base + (counts.getValue(group) - 1 - position)
         }
     }
 
@@ -336,6 +371,7 @@ class KisSyncService(
 
     private companion object {
         const val QUANTITY_EPSILON = 1e-6
+        const val INBOUND_PREFIX = "kis_in_"
         val ETF_BRANDS = listOf("KODEX", "TIGER", "ACE", "SOL", "RISE", "KBSTAR", "HANARO", "ARIRANG", "KOSEF", "PLUS", "TIMEFOLIO")
     }
 }

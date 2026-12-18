@@ -412,6 +412,8 @@ class PortfolioViewModel(application: Application, uid: String) : AndroidViewMod
                     if (result.inboundRecords > 0) append(" 체결 내역에 없는 입고 ${result.inboundRecords}건 (단가 0원, 기록에서 고칠 수 있음).")
                     if (result.reorderedRecords > 0) append(" 주문 시각으로 순서를 바로잡은 기록 ${result.reorderedRecords}건.")
                     if (result.updatedRecords > 0) append(" 체결 중에 불러와 수량·단가가 달랐던 기록 ${result.updatedRecords}건을 한투 값으로 고쳤습니다.")
+                    if (result.movedInbound > 0) append(" 입고 기록 ${result.movedInbound}건을 짝이 되는 매도 바로 앞으로 옮겼습니다.")
+                    if (result.removedEmptyAdjustments > 0) append(" 필요 없어진 수량 맞춤 ${result.removedEmptyAdjustments}건을 지웠습니다.")
                     if (result.overseasFailed) append("\n해외 체결 내역을 받지 못해 마지막 불러온 날은 그대로 두었습니다 (다음에 다시 받음).")
                     if (result.removedCashAdjustments > 0) {
                         append(" 예전에 자동으로 만든 예수금 조정 ${result.removedCashAdjustments}건을 지웠습니다.")
