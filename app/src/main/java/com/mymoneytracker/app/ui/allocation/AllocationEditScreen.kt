@@ -180,7 +180,10 @@ private fun AllocationForm(
     val held = items.keys.toSet()
     // 직접 추가한 종목, 그리고 이미 목표가 있는데 대상 계좌에 없는 종목(지웠거나 계좌를 뺐을 때)도 남겨 둔다
     manual.forEach { (k, n) -> items.putIfAbsent(k, n) }
-    initial?.targets?.keys?.filter { it != AllocationCalculator.CASH && it !in items }?.forEach { items[it] = it.substringAfter(':') }
+    // 자산군 목표(group:id)는 종목이 아니라 자산군 칸에서 다룬다 (v2.29)
+    initial?.targets?.keys?.filter {
+        it != AllocationCalculator.CASH && !it.startsWith(AllocationCalculator.GROUP_PREFIX) && it !in items
+    }?.forEach { items[it] = it.substringAfter(':') }
     val stockKeys = items.keys.toList()
     val keys = stockKeys + if (includeCash) listOf(AllocationCalculator.CASH) else emptyList()
     // 이체 묶음을 나눴는지 (대상 계좌 2개 이상, 묶음이 둘 이상)

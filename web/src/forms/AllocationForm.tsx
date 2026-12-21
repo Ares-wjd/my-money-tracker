@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { FormActions, Modal, NumberField, TextField } from '../components/form';
-import { CASH_KEY, DEFAULT_ABSOLUTE, DEFAULT_RELATIVE, codelessKey, groupHasRatios, groupKey, groupOrdered, isCodeless, keyOf, manualKey, ruleIsSet, toleranceBand, type AllocationGroup, type AllocationTarget, type GroupMode } from '../core/allocation';
+import { CASH_KEY, DEFAULT_ABSOLUTE, GROUP_PREFIX, DEFAULT_RELATIVE, codelessKey, groupHasRatios, groupKey, groupOrdered, isCodeless, keyOf, manualKey, ruleIsSet, toleranceBand, type AllocationGroup, type AllocationTarget, type GroupMode } from '../core/allocation';
 import { decimal, parseDecimal } from '../core/format';
 import { useAppData, useData } from '../data/DataContext';
 import { deleteAllocationTarget, saveAllocationTarget } from '../data/writes';
@@ -66,7 +66,8 @@ export function AllocationForm({ existing, onClose, onSaved }: { existing: Alloc
   // 직접 추가한 종목, 그리고 이미 목표가 있는데 대상 계좌에 없는 종목(지웠거나 계좌를 뺐을 때)도 남겨 둔다
   for (const [k, n] of Object.entries(manual)) if (!items.has(k)) items.set(k, n);
   for (const k of Object.keys(existing?.targets ?? {})) {
-    if (k !== CASH_KEY && !items.has(k)) items.set(k, k.includes(':') ? k.slice(k.indexOf(':') + 1) : k);
+    // 자산군 목표(group:id)는 종목이 아니라 자산군 칸에서 다룬다 (v2.29)
+    if (k !== CASH_KEY && !k.startsWith(GROUP_PREFIX) && !items.has(k)) items.set(k, k.includes(':') ? k.slice(k.indexOf(':') + 1) : k);
   }
   const keys = [...items.keys()];
   if (includeCash) keys.push(CASH_KEY);
