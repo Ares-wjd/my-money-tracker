@@ -12,6 +12,7 @@ import com.mymoneytracker.app.ui.common.ConfirmDialog
 import com.mymoneytracker.app.ui.common.DeleteButton
 import com.mymoneytracker.app.ui.common.TextInput
 import com.mymoneytracker.core.goals.GoalUnit
+import com.mymoneytracker.core.goals.PausedGoal
 import com.mymoneytracker.core.model.SavingsGoal
 import com.mymoneytracker.core.model.SavingsGoalGroup
 import androidx.compose.foundation.layout.Arrangement
@@ -99,6 +100,8 @@ fun SavingsAccountDetailScreen(
     var spendGoalId by rememberSaveable { mutableStateOf<String?>(null) }
     var askBalance by rememberSaveable { mutableStateOf(false) }
     var editGroupId by rememberSaveable { mutableStateOf<String?>(null) }
+    // 쉬게 할 그룹 (v2.29)
+    var pauseGroupId by rememberSaveable { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     // 스크롤을 내리면 목표 추가 버튼을 작게 (카드를 덜 가리도록)
     val fabExpanded by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
@@ -141,7 +144,13 @@ fun SavingsAccountDetailScreen(
                     askBalance = true
                 },
                 onUndoComplete = { viewModel.setCompleted(listOf(it), null) },
-                onToggleCombined = { group, members -> viewModel.saveGroup(group.copy(combined = !group.combined), members) },
+                onToggleCombined = { group ->
+                    // 화면에 없는 목표(쉬는 중·완료)도 그룹에 그대로 둔다
+                    val members = data?.goals.orEmpty().filter { it.groupId == group.id }.map { it.id }.toSet()
+                    viewModel.saveGroup(group.copy(combined = !group.combined), members)
+                },
+                onPauseGroup = { pauseGroupId = it.id },
+                onResume = viewModel::resume,
                 onEditGroup = { editGroupId = it?.id ?: "" },
             )
             if (editBalance) {
@@ -180,6 +189,16 @@ fun SavingsAccountDetailScreen(
                     dismissButton = { TextButton(onClick = { askBalance = false }) { Text("나중에") } },
                 )
             }
+            pauseGroupId?.let { id -> summary.units.filterIsInstance<GoalUnit.Group>().firstOrNull { it.group.id == id } }?.let { unit ->
+                PauseGroupDialog(
+                    unit = unit,
+                    onDismiss = { pauseGroupId = null },
+                    onSave = { resumeDate ->
+                        viewModel.pause(unit.members.map { it.goal }, resumeDate)
+                        pauseGroupId = null
+                    },
+                )
+            }
             editGroupId?.let { id ->
                 val current = data ?: return@let
                 GroupDialog(
@@ -212,11 +231,14 @@ private fun SavingsDetailContent(
     onSpend: (SavingsGoal) -> Unit,
     onComplete: (List<SavingsGoal>) -> Unit,
     onUndoComplete: (SavingsGoal) -> Unit,
-    onToggleCombined: (SavingsGoalGroup, Set<String>) -> Unit,
+    onToggleCombined: (SavingsGoalGroup) -> Unit,
+    onPauseGroup: (SavingsGoalGroup) -> Unit,
+    onResume: (SavingsGoal) -> Unit,
     onEditGroup: (SavingsGoalGroup?) -> Unit,
 ) {
     val account = summary.account
     var showCompleted by rememberSaveable(account.id) { mutableStateOf(false) }
+    var showPaused by rememberSaveable(account.id) { mutableStateOf(true) }
     LazyColumn(
         state = listState,
         modifier = Modifier.padding(padding),
@@ -269,12 +291,12 @@ private fun SavingsDetailContent(
                     modifier = Modifier.weight(1f),
                 )
                 // 1회성 목표가 2개 이상이면 그룹으로 묶을 수 있다
-                if (summary.goals.count { it.goal.type == GoalType.ONE_TIME } >= 2) {
+                if ((summary.goals.map { it.goal } + summary.paused.map { it.goal }).count { it.type == GoalType.ONE_TIME } >= 2) {
                     TextButton(onClick = { onEditGroup(null) }) { Text("그룹 만들기") }
                 }
             }
         }
-        if (summary.units.isEmpty()) {
+        if (summary.units.isEmpty() && summary.paused.isEmpty()) {
             item {
                 Text(
                     "목표가 없습니다. 목표 추가를 눌러 등록하세요.",
@@ -296,9 +318,23 @@ private fun SavingsDetailContent(
                     onOpenGoal = onOpenGoal,
                     onSpend = onSpend,
                     onComplete = onComplete,
-                    onToggleCombined = { onToggleCombined(unit.group, unit.members.map { it.goal.id }.toSet()) },
+                    onToggleCombined = { onToggleCombined(unit.group) },
+                    onPause = { onPauseGroup(unit.group) },
                     onEdit = { onEditGroup(unit.group) },
                 )
+            }
+        }
+        // 쉬는 목표 (v2.29)
+        if (summary.paused.isNotEmpty()) {
+            item {
+                TextButton(onClick = { showPaused = !showPaused }) {
+                    Text("쉬는 목표 (${summary.paused.size}) " + if (showPaused) "▴" else "▾")
+                }
+            }
+            if (showPaused) {
+                items(summary.paused, key = { "paused:" + it.goal.id }) { p ->
+                    PausedCard(p, onClick = { onOpenGoal(p.goal.id) }, onResume = { onResume(p.goal) })
+                }
             }
         }
         if (summary.completed.isNotEmpty()) {
@@ -332,6 +368,37 @@ private fun SavingsDetailContent(
                     }
                 }
             }
+        }
+    }
+}
+
+/** 쉬는 목표 한 칸 (v2.29): 이름 · 금액 · 일정, 언제부터 월 얼마인지, [다시 모으기]. */
+@Composable
+private fun PausedCard(paused: PausedGoal, onClick: () -> Unit, onResume: () -> Unit) {
+    val goal = paused.goal
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, colors = appCardColors(), border = appCardBorder()) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(goal.name, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    listOfNotNull(
+                        paused.group?.let { "${it.name} 그룹" },
+                        if (goal.type == GoalType.SUBSCRIPTION) null else MoneyFormat.shortWon(goal.amount),
+                        schedule(goal, paused.dueDate),
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = muted,
+                )
+                val approx = if (goal.type == GoalType.SUBSCRIPTION) "" else "약 " // 구독은 월 금액 그대로
+                val monthly = "월 $approx${MoneyFormat.shortWon(paused.expectedMonthly)}"
+                Text(
+                    goal.resumeDate?.let { "${it.year}.${it.monthValue}.${it.dayOfMonth}부터 $monthly" } ?: "지금 시작하면 $monthly",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = muted,
+                )
+            }
+            TextButton(onClick = onResume) { Text("다시 모으기") }
         }
     }
 }
@@ -415,6 +482,7 @@ private fun GroupCard(
     onSpend: (SavingsGoal) -> Unit,
     onComplete: (List<SavingsGoal>) -> Unit,
     onToggleCombined: () -> Unit,
+    onPause: () -> Unit,
     onEdit: () -> Unit,
 ) {
     val combined = unit.combined
@@ -456,6 +524,7 @@ private fun GroupCard(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
                 OutlinedButton(onClick = { onComplete(unit.members.map { it.goal }) }) { Text("그룹 구매 완료") }
+                TextButton(onClick = onPause) { Text("쉬기") }
                 TextButton(onClick = onEdit) { Text("그룹 편집") }
             }
         }
@@ -479,6 +548,30 @@ private fun SpendDialog(goal: SavingsGoal, onDismiss: () -> Unit, onSave: (Local
             }
         },
         confirmButton = { TextButton(onClick = { onSave(date) }) { Text("기록") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
+}
+
+/** 그룹 쉬기 (v2.29): 안의 목표를 한꺼번에 쉬게 하고, 모으기 시작할 날을 같이 정한다 (선택). */
+@Composable
+private fun PauseGroupDialog(unit: GoalUnit.Group, onDismiss: () -> Unit, onSave: (LocalDate?) -> Unit) {
+    var day by rememberSaveable { mutableStateOf<Long?>(null) }
+    val date = day?.let(LocalDate::ofEpochDay)
+    val problem = resumeProblem(date, unit.dueDate)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${unit.group.name} 쉬기") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "그룹 안의 목표 ${unit.members.size}개를 이번 달 넣을 금액과 잔액 배분에서 뺍니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                ResumeDateField(date, { day = it?.toEpochDay() })
+                problem?.let { WarningText(it) }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(date) }, enabled = problem == null) { Text("쉬기") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
     )
 }
@@ -530,7 +623,7 @@ private fun GroupDialog(
                         Checkbox(checked = g.id in selected, onCheckedChange = { if (it) selected.add(g.id) else selected.remove(g.id) })
                         Column(Modifier.weight(1f)) {
                             Text(g.name, style = MaterialTheme.typography.bodyMedium)
-                            Text("${MoneyFormat.shortWon(g.amount)} · ${formatDate(g.dueDate)}", style = MaterialTheme.typography.bodySmall)
+                            Text("${MoneyFormat.shortWon(g.amount)} · ${formatDate(g.dueDate)}" + if (g.isPaused(LocalDate.now())) " · 쉬는 중" else "", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }

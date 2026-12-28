@@ -73,6 +73,12 @@ class GoalsViewModel(repositoryFactory: ((String) -> Unit) -> SavingsRepository)
     /** 1회성 목표(그룹이면 안의 목표 모두) 구매 완료. [date] 가 null 이면 되돌리기. */
     fun setCompleted(goals: List<SavingsGoal>, date: LocalDate?) = repository.saveGoals(goals.map { it.copy(completedDate = date) })
 
+    /** 목표(그룹이면 안의 목표 모두)를 쉬게 한다 (v2.29). [resumeDate] 가 null 이면 직접 켤 때까지. */
+    fun pause(goals: List<SavingsGoal>, resumeDate: LocalDate?) = repository.saveGoals(goals.map { it.copy(paused = true, resumeDate = resumeDate) })
+
+    /** 쉬는 목표를 다시 모은다 (v2.29). */
+    fun resume(goal: SavingsGoal) = repository.saveGoals(listOf(goal.copy(paused = false, resumeDate = null)))
+
     fun saveGroup(group: SavingsGoalGroup, memberIds: Set<String>) =
         repository.saveGroup(group, memberIds, data.value?.goals.orEmpty())
 

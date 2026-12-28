@@ -120,6 +120,10 @@ export interface SavingsGoal {
   spentDates: string[];
   /** 1회성 목표: 구매 완료한 날 (있으면 배분·납입 계산에서 뺀다) */
   completedDate: string | null;
+  /** 쉬는 목표 (v2.29): 켜져 있으면 resumeDate 전까지 배분·납입 계산에서 뺀다 */
+  paused: boolean;
+  /** 쉬는 목표를 저절로 다시 모으기 시작할 날 (없으면 직접 켤 때까지) */
+  resumeDate: string | null;
 }
 
 /** 함께 살 1회성 목표들의 묶음. 목표는 groupId 로 연결한다. */
@@ -135,6 +139,10 @@ export interface SavingsGoalGroup {
 }
 
 export const isCompleted = (g: SavingsGoal): boolean => g.type === 'ONE_TIME' && g.completedDate !== null;
+
+/** today 에 쉬고 있는지 (시작할 날 당일부터는 다시 모은다, v2.29). */
+export const isPaused = (g: SavingsGoal, today: string): boolean =>
+  g.paused && !isCompleted(g) && (g.resumeDate === null || today < g.resumeDate);
 
 export interface AppSettings {
   manualUsdKrw: number | null;

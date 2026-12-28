@@ -71,6 +71,17 @@ sealed interface GoalUnit {
     }
 }
 
+/**
+ * 쉬는 목표 (v2.29, docs/FEATURES.md 2-1-4). [dueDate] 채워야 할 날짜 (하나로 계산하는 그룹 안이면 그룹 날짜),
+ * [expectedMonthly] 시작할 날(없으면 오늘)에 배분된 잔액 없이 모으기 시작할 때의 월 금액. 구독은 월 금액.
+ */
+data class PausedGoal(
+    val goal: SavingsGoal,
+    val group: SavingsGoalGroup?,
+    val dueDate: LocalDate,
+    val expectedMonthly: Double,
+)
+
 data class SavingsSummary(
     val account: SavingsAccount,
     /** 계산한 모든 목표 (다음 날짜가 가까운 순서, 그룹 안 목표 포함, 완료한 목표 제외). */
@@ -79,6 +90,8 @@ data class SavingsSummary(
     val units: List<GoalUnit> = goals.map { GoalUnit.Single(it) },
     /** 구매 완료한 1회성 목표 (최근 완료 순). */
     val completed: List<SavingsGoal> = emptyList(),
+    /** 쉬는 목표 (시작할 날이 가까운 순, 없으면 뒤). [goals]·[units] 에는 없다. */
+    val paused: List<PausedGoal> = emptyList(),
 ) {
     val totalMonthlyPayment: Double get() = goals.sumOf { it.monthlyPayment }
     /** 목표 금액 합계 (구독은 월 금액이라 넣지 않는다). */
@@ -207,7 +220,9 @@ object GoalCalculator {
         // 구독 (v2.19): 잔액 배분에서 빼고, 구독 중인 달이면 월 금액. 기간이 끝나면 완료한 목표로.
         val subscriptions = goals.filter { it.type == GoalType.SUBSCRIPTION }
         val ended = subscriptions.filter { subscriptionEnded(it, today) }
-        val active = goals.filter { !it.completed && it.type != GoalType.SUBSCRIPTION }
+        // 쉬는 목표 (v2.29): 배분·납입·합계에서 뺀다
+        val resting = goals.filter { it.isPaused(today) && it !in ended }
+        val active = goals.filter { !it.completed && it.type != GoalType.SUBSCRIPTION && it !in resting }
         val groupById = groups.associateBy { it.id }
         // 그룹은 1회성 목표만 묶는다 (반복 목표에 그룹이 붙어 있으면 무시)
         fun groupOf(goal: SavingsGoal): SavingsGoalGroup? =
@@ -253,7 +268,7 @@ object GoalCalculator {
             }
         }
 
-        subscriptions.filter { it !in ended }.forEach { goal ->
+        subscriptions.filter { it !in ended && it !in resting }.forEach { goal ->
             val status = subscriptionStatus(goal, today)
             ordered += GoalProgress(
                 goal = goal,
@@ -281,11 +296,27 @@ object GoalCalculator {
         // 목표가 하나도 없는(모두 완료했거나 비운) 그룹은 보여주지 않는다
         units.sortWith(compareBy { it.dueDate })
 
+        val paused = resting.map { goal ->
+            val group = groupOf(goal)
+            val due = when {
+                goal.type == GoalType.SUBSCRIPTION -> subscriptionNextDate(goal, today)
+                group?.combined == true -> group.dueDate
+                else -> nextDueDate(goal, today)
+            }
+            val expected = if (goal.type == GoalType.SUBSCRIPTION) {
+                max(0.0, goal.amount)
+            } else {
+                monthlyPayment(goal.amount, 0.0, monthsUntil(goal.resumeDate ?: today, due), rate)
+            }
+            PausedGoal(goal, group, due, expected)
+        }.sortedWith(compareBy({ it.goal.resumeDate ?: LocalDate.MAX }, { it.dueDate }))
+
         return SavingsSummary(
             account = account,
             goals = ordered,
             units = units,
             completed = (goals.filter { it.completed } + ended).sortedByDescending { it.completedDate ?: subscriptionLastDate(it) },
+            paused = paused,
         )
     }
 

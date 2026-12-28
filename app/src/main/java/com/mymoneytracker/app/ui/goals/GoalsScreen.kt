@@ -156,6 +156,13 @@ private fun SavingsSummaryCard(summary: SavingsSummary, onClick: () -> Unit) {
                     }
                 }
             }
+            if (summary.paused.isNotEmpty()) {
+                Text(
+                    "쉬는 목표 ${summary.paused.size}개: " + summary.paused.joinToString(", ") { it.goal.name },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

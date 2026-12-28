@@ -107,7 +107,16 @@ class SavingsRepository(
         batch.commit().logFailure("그룹 풀기")
     }
 
-    private fun goalData(goal: SavingsGoal): Map<String, Any?> = mapOf(
+    private fun goalData(goal: SavingsGoal): Map<String, Any?> = buildMap {
+        putAll(baseGoalData(goal))
+        // 쉬는 목표 (v2.29): 쉴 때만 저장한다
+        if (goal.paused) {
+            put("paused", true)
+            goal.resumeDate?.let { put("resumeDate", it.toString()) }
+        }
+    }
+
+    private fun baseGoalData(goal: SavingsGoal): Map<String, Any?> = mapOf(
         "accountId" to goal.accountId,
         "name" to goal.name,
         "type" to goal.type.name,
@@ -183,6 +192,8 @@ class SavingsRepository(
             lastSpentDate = getString("lastSpentDate")?.let(::parseDate),
             spentDates = (get("spentDates") as? List<*>)?.mapNotNull { (it as? String)?.let(::parseDate) }.orEmpty(),
             completedDate = getString("completedDate")?.let(::parseDate),
+            paused = getBoolean("paused") ?: false,
+            resumeDate = getString("resumeDate")?.let(::parseDate),
         )
     }
 

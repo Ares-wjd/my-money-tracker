@@ -139,6 +139,8 @@ export function toSavingsGoal(id: string, d: Data): SavingsGoal | null {
     lastSpentDate: date(d.lastSpentDate),
     spentDates: Array.isArray(d.spentDates) ? d.spentDates.map(date).filter((x): x is string => x !== null) : [],
     completedDate: date(d.completedDate),
+    paused: d.paused === true,
+    resumeDate: date(d.resumeDate),
   };
 }
 

@@ -188,12 +188,13 @@ service cloud.firestore {
           && num(data().createdAt);
       }
 
-      // 목적통장의 목표 (groupId: 그룹, lastSpentDate·spentDates: 반복 목표 소비 기록, completedDate: 1회성 구매 완료)
+      // 목적통장의 목표 (groupId: 그룹, lastSpentDate·spentDates: 반복 목표 소비 기록, completedDate: 1회성 구매 완료,
+      // paused·resumeDate: 쉬는 목표와 다시 모으기 시작할 날)
       match /savingsGoals/{id} {
         allow read, delete: if isOwner(uid);
         allow create, update: if isOwner(uid)
           && onlyKeys(['accountId', 'name', 'type', 'amount', 'dueDate', 'intervalMonths', 'createdAt',
-                       'groupId', 'lastSpentDate', 'spentDates', 'completedDate'])
+                       'groupId', 'lastSpentDate', 'spentDates', 'completedDate', 'paused', 'resumeDate'])
           && str(data().accountId, 100)
           && str(data().name, 100)
           && data().type in ['ONE_TIME', 'RECURRING', 'SUBSCRIPTION']
@@ -204,7 +205,9 @@ service cloud.firestore {
           && optStr(data().get('groupId', null), 100)
           && optDate(data().get('lastSpentDate', null))
           && (!('spentDates' in data()) || (data().spentDates is list && data().spentDates.size() <= 50))
-          && optDate(data().get('completedDate', null));
+          && optDate(data().get('completedDate', null))
+          && optBool(data().get('paused', null))
+          && optDate(data().get('resumeDate', null));
       }
 
       // 목표 그룹 (함께 살 1회성 목표 묶음)

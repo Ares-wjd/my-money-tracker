@@ -388,6 +388,7 @@ button.primary.small-button { padding: 8px 14px; }
 .member-row { display: flex; justify-content: space-between; gap: 12px; background: none; border: none; padding: 4px 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .member-row:hover span:first-child { text-decoration: underline; }
 .completed-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 0; }
+.completed-row > .small-button { flex: none; white-space: nowrap; }
 .check.small { font-size: 13px; font-weight: 600; }
 .field .check input[type='checkbox'], .check input[type='checkbox'] { width: auto; flex: none; padding: 0; margin: 0; }
 .field .check { font-weight: 400; }

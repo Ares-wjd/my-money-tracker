@@ -105,6 +105,13 @@ export function completeGoals(uid: string, goals: readonly SavingsGoal[], comple
   return batch.commit();
 }
 
+/** 목표(그룹이면 안의 목표 모두)를 쉬게 하거나(paused) 다시 모은다 (v2.29). */
+export function pauseGoals(uid: string, goals: readonly SavingsGoal[], paused: boolean, resumeDate: string | null) {
+  const batch = writeBatch(db());
+  goals.forEach((g) => batch.set(doc(col(uid, 'savingsGoals'), g.id), savingsGoalDoc({ ...g, paused, resumeDate })));
+  return batch.commit();
+}
+
 export function saveManualUsdKrw(uid: string, rate: number | null) {
   return setDoc(doc(db(), 'users', uid, 'settings', 'app'), { manualUsdKrw: rate }, { merge: true });
 }

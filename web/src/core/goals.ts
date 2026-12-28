@@ -1,6 +1,6 @@
 // core 의 GoalCalculator 와 같은 규칙.
 import type { SavingsAccount, SavingsGoal, SavingsGoalGroup } from '../model';
-import { isCompleted, savingsBalance } from '../model';
+import { isCompleted, isPaused, savingsBalance } from '../model';
 import { monthsBetween, plusMonths } from './dates';
 
 export interface GoalProgress {
@@ -76,6 +76,17 @@ export type GoalUnit =
   | { kind: 'single'; dueDate: string; progress: GoalProgress }
   | { kind: 'group'; dueDate: string; group: SavingsGoalGroup; members: GoalProgress[]; combined: GroupProgress | null };
 
+/**
+ * 쉬는 목표 (v2.29, docs/FEATURES.md 2-1-4). dueDate 채워야 할 날짜 (하나로 계산하는 그룹 안이면 그룹 날짜),
+ * expectedMonthly 시작할 날(없으면 오늘)에 배분된 잔액 없이 모으기 시작할 때의 월 금액. 구독은 월 금액.
+ */
+export interface PausedGoal {
+  goal: SavingsGoal;
+  group: SavingsGoalGroup | null;
+  dueDate: string;
+  expectedMonthly: number;
+}
+
 export interface SavingsSummary {
   account: SavingsAccount;
   /** 계산한 모든 목표 (가까운 순서, 그룹 안 목표 포함, 완료한 목표 제외) */
@@ -84,6 +95,8 @@ export interface SavingsSummary {
   units: GoalUnit[];
   /** 구매 완료한 1회성 목표 (최근 완료 순) */
   completed: SavingsGoal[];
+  /** 쉬는 목표 (시작할 날이 가까운 순, 없으면 뒤). goals·units 에는 없다. */
+  paused: PausedGoal[];
   totalMonthlyPayment: number;
   totalGoalAmount: number;
   /** 모든 목표에 배분하고 남은 잔액 */
@@ -205,7 +218,9 @@ export function summarizeSavings(
   // 구독 (v2.19): 잔액 배분에서 빼고, 구독 중인 달이면 월 금액. 기간이 끝나면 완료한 목표로.
   const subscriptions = goals.filter((g) => g.type === 'SUBSCRIPTION');
   const ended = subscriptions.filter((g) => subscriptionEnded(g, today));
-  const active = goals.filter((g) => !isCompleted(g) && g.type !== 'SUBSCRIPTION');
+  // 쉬는 목표 (v2.29): 배분·납입·합계에서 뺀다
+  const resting = goals.filter((g) => isPaused(g, today) && !ended.includes(g));
+  const active = goals.filter((g) => !isCompleted(g) && g.type !== 'SUBSCRIPTION' && !resting.includes(g));
   const groupById = new Map(groups.map((g) => [g.id, g]));
   // 그룹은 1회성 목표만 묶는다
   const groupOf = (goal: SavingsGoal) => (goal.type === 'ONE_TIME' && goal.groupId ? groupById.get(goal.groupId) ?? null : null);
@@ -255,7 +270,7 @@ export function summarizeSavings(
   }
 
   for (const goal of subscriptions) {
-    if (ended.includes(goal)) continue;
+    if (ended.includes(goal) || resting.includes(goal)) continue;
     const status = subscriptionStatus(goal, today);
     const p = progressOf(goal, subscriptionNextDate(goal, today), 0, status.paymentsLeft ?? 0, status.active ? Math.max(0, goal.amount) : 0, status);
     ordered.push({ ...p, overdue: false });
@@ -282,6 +297,18 @@ export function summarizeSavings(
   const indexed = units.map((u, i) => [u, i] as const);
   indexed.sort((a, b) => byDate(a[0].dueDate, b[0].dueDate) || a[1] - b[1]);
 
+  const paused = resting
+    .map((goal): PausedGoal => {
+      const group = groupOf(goal);
+      const sub = goal.type === 'SUBSCRIPTION';
+      const dueDate = sub ? subscriptionNextDate(goal, today) : group?.combined ? group.dueDate : nextDueDate(goal);
+      const expectedMonthly = sub
+        ? Math.max(0, goal.amount)
+        : monthlyPayment(goal.amount, 0, monthsUntil(goal.resumeDate ?? today, dueDate), rate);
+      return { goal, group, dueDate, expectedMonthly };
+    })
+    .sort((a, b) => byDate(a.goal.resumeDate ?? '9999-12-31', b.goal.resumeDate ?? '9999-12-31') || byDate(a.dueDate, b.dueDate));
+
   const allocatedTotal = ordered.reduce((s, g) => s + g.allocated, 0);
   return {
     account,
@@ -290,6 +317,7 @@ export function summarizeSavings(
     completed: [...goals.filter(isCompleted), ...ended].sort((a, b) =>
       byDate(b.completedDate ?? subscriptionLastDate(b) ?? '', a.completedDate ?? subscriptionLastDate(a) ?? ''),
     ),
+    paused,
     totalMonthlyPayment: ordered.reduce((s, g) => s + g.monthlyPayment, 0),
     // 목표 금액 합계 (구독은 월 금액이라 넣지 않는다)
     totalGoalAmount: ordered.filter((g) => g.goal.type !== 'SUBSCRIPTION').reduce((s, g) => s + g.goal.amount, 0),

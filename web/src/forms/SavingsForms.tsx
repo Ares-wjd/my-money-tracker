@@ -3,11 +3,11 @@ import { Choice, DateField, FormActions, Modal, NumberField, TextField, WonField
 import { formatDate } from '../core/dates';
 import { advancePast, nextDueDate, recordSpending } from '../core/goals';
 import { Row } from '../components/ui';
-import { plusMonths, today } from '../core/dates';
+import { plusDays, plusMonths, today } from '../core/dates';
 import { decimal, manwon, parseDecimal, shortWon, won } from '../core/format';
 import { useAppData, useData } from '../data/DataContext';
-import { deleteGoalGroup, deleteSavingsAccount, deleteSavingsGoal, saveGoalGroup, saveSavingsAccount, saveSavingsGoal } from '../data/writes';
-import { GOAL_TYPES, GOAL_TYPE_LABEL, isCompleted, type GoalType, type SavingsAccount, type SavingsGoal, type SavingsGoalGroup } from '../model';
+import { deleteGoalGroup, deleteSavingsAccount, deleteSavingsGoal, pauseGoals, saveGoalGroup, saveSavingsAccount, saveSavingsGoal } from '../data/writes';
+import { GOAL_TYPES, GOAL_TYPE_LABEL, isCompleted, isPaused, type GoalType, type SavingsAccount, type SavingsGoal, type SavingsGoalGroup } from '../model';
 
 interface SubRow {
   name: string;
@@ -91,6 +91,40 @@ export function SavingsAccountForm({ existing, onClose }: { existing: SavingsAcc
   );
 }
 
+/** 쉬는 목표의 "모으기 시작할 날" (v2.29, 선택). null 이면 직접 켤 때까지 쉰다. */
+function ResumeDateField({ value, onChange }: { value: string | null; onChange: (v: string | null) => void }) {
+  return (
+    <>
+      <label className="check-row">
+        {/* 처음 켜면 내년 1월 1일 */}
+        <input type="checkbox" checked={value !== null} onChange={(e) => onChange(e.target.checked ? `${Number(today().slice(0, 4)) + 1}-01-01` : null)} /> 시작할 날 정하기
+      </label>
+      {value !== null && <DateField label="모으기 시작할 날" value={value} onChange={onChange} />}
+      <p className="muted small">{value !== null ? '이날부터 저절로 다시 계산에 들어갑니다.' : '직접 [다시 모으기]를 누를 때까지 쉽니다.'}</p>
+    </>
+  );
+}
+
+/** 시작할 날이 맞는지: 내일 이후, 목표일(due, 구독은 null)보다 앞. */
+function resumeProblem(date: string | null, due: string | null): string | null {
+  if (date === null) return null;
+  if (date < plusDays(today(), 1)) return '모으기 시작할 날은 내일 이후로 고르세요.';
+  return due !== null && date >= due ? '모으기 시작할 날은 목표일보다 앞이어야 합니다.' : null;
+}
+
+/** 그룹 쉬기 (v2.29): 안의 목표를 한꺼번에 쉬게 하고, 모으기 시작할 날을 같이 정한다 (선택). */
+export function PauseGroupForm({ name, dueDate, goals, onClose }: { name: string; dueDate: string; goals: SavingsGoal[]; onClose: () => void }) {
+  const { uid } = useData();
+  const [date, setDate] = useState<string | null>(null);
+  return (
+    <Modal title={`${name} 쉬기`} onClose={onClose}>
+      <p className="muted small">그룹 안의 목표 {goals.length}개를 이번 달 넣을 금액과 잔액 배분에서 뺍니다.</p>
+      <ResumeDateField value={date} onChange={setDate} />
+      <FormActions saveLabel="쉬기" problem={resumeProblem(date, dueDate)} onSave={() => pauseGoals(uid, goals, true, date)} onDone={onClose} />
+    </Modal>
+  );
+}
+
 export function GoalForm({ accountId, existing, onClose }: { accountId: string; existing: SavingsGoal | null; onClose: () => void }) {
   const { uid } = useData();
   const [name, setName] = useState(existing?.name ?? '');
@@ -102,6 +136,10 @@ export function GoalForm({ accountId, existing, onClose }: { accountId: string; 
   // 구독 (v2.19): 끝 없음이면 기간 0
   const [endless, setEndless] = useState(existing?.type === 'SUBSCRIPTION' && existing.intervalMonths === 0);
   const subscription = type === 'SUBSCRIPTION';
+  // 쉬는 목표 (v2.29): 시작할 날이 지나 저절로 켜진 목표는 꺼진 스위치로 보여준다
+  const resting = existing !== null && isPaused(existing, today());
+  const [paused, setPaused] = useState(resting);
+  const [resumeDate, setResumeDate] = useState(resting ? existing.resumeDate : null);
 
   const amount = parseDecimal(amountText);
   const interval = /^\d+$/.test(intervalText) ? Number(intervalText) : null;
@@ -110,7 +148,8 @@ export function GoalForm({ accountId, existing, onClose }: { accountId: string; 
       : amount === null || amount <= 0 ? (subscription ? '월 금액을 입력하세요.' : '목표 금액을 입력하세요.')
         : type === 'RECURRING' && (interval === null || interval < 1 || interval > 600) ? '반복 주기(1~600개월)를 입력하세요.'
           : subscription && !endless && (interval === null || interval < 1 || interval > 600) ? '구독 기간(1~600개월)을 입력하세요.'
-            : null;
+            : paused ? resumeProblem(resumeDate, subscription ? null : dueDate)
+              : null;
 
   const save = () => {
     const months = subscription && endless ? 0 : interval ?? 12;
@@ -124,6 +163,8 @@ export function GoalForm({ accountId, existing, onClose }: { accountId: string; 
       completedDate: type === 'ONE_TIME' ? existing?.completedDate ?? null : null,
       lastSpentDate: type === 'RECURRING' ? existing?.lastSpentDate ?? null : null,
       spentDates: type === 'RECURRING' ? existing?.spentDates ?? [] : [],
+      paused,
+      resumeDate: paused ? resumeDate : null,
     });
   };
 
@@ -159,6 +200,11 @@ export function GoalForm({ accountId, existing, onClose }: { accountId: string; 
           )}
         </>
       )}
+      <label className="check-row">
+        <input type="checkbox" checked={paused} onChange={(e) => setPaused(e.target.checked)} /> 지금은 모으지 않기
+        <span className="muted small">(이번 달 넣을 금액과 잔액 배분에서 빼기)</span>
+      </label>
+      {paused && <ResumeDateField value={resumeDate} onChange={setResumeDate} />}
       <FormActions
         problem={problem}
         onSave={save}
@@ -218,7 +264,7 @@ export function GroupForm({ accountId, existing, onClose }: { accountId: string;
         {candidates.map((g) => (
           <label key={g.id} className="check">
             <input type="checkbox" checked={selected.has(g.id)} onChange={() => toggle(g.id)} />
-            {g.name} <span className="muted small">· {shortWon(g.amount)} · {formatDate(g.dueDate)}</span>
+            {g.name} <span className="muted small">· {shortWon(g.amount)} · {formatDate(g.dueDate)}{isPaused(g, today()) && ' · 쉬는 중'}</span>
           </label>
         ))}
       </div>

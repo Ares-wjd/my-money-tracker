@@ -1,19 +1,20 @@
 import { useState } from 'react';
 import { formatDate, formatShortDate, today } from '../core/dates';
 import { decimal, shortWon, won } from '../core/format';
-import { subscriptionLastDate, type GoalProgress, type GoalUnit } from '../core/goals';
+import { subscriptionLastDate, type GoalProgress, type GoalUnit, type PausedGoal } from '../core/goals';
 import { useAppData, useData } from '../data/DataContext';
-import { completeGoals, saveGoalGroup } from '../data/writes';
+import { completeGoals, pauseGoals, saveGoalGroup } from '../data/writes';
 import { Modal } from '../components/form';
 import { Card } from '../components/ui';
 import { savingsBalance, type SavingsAccount, type SavingsGoal, type SavingsGoalGroup } from '../model';
-import { GoalForm, GroupForm, SavingsAccountForm, SpendForm } from '../forms/SavingsForms';
+import { GoalForm, GroupForm, PauseGroupForm, SavingsAccountForm, SpendForm } from '../forms/SavingsForms';
 
 type Dialog =
   | { kind: 'account'; existing: SavingsAccount | null }
   | { kind: 'goal'; accountId: string; existing: SavingsGoal | null }
   | { kind: 'spend'; goal: SavingsGoal }
   | { kind: 'group'; accountId: string; existing: SavingsGoalGroup | null }
+  | { kind: 'pause-group'; unit: Extract<GoalUnit, { kind: 'group' }> }
   | { kind: 'balance-prompt'; account: SavingsAccount }
   | null;
 
@@ -29,6 +30,19 @@ function goalSchedule(g: GoalProgress): string {
     ? '1회성'
     : interval % 12 === 0 ? `${interval / 12}년마다` : `${interval}개월마다`;
   return `${every} · ${formatDate(g.nextDueDate)}`;
+}
+
+/** 쉬는 목표 설명 (v2.29): "1,200만원 · 1회성 · 2034.1.1 · 2029.1.1부터 월 약 20만원" */
+function pausedText({ goal, group, dueDate, expectedMonthly }: PausedGoal): string {
+  const sub = goal.type === 'SUBSCRIPTION';
+  const every = goal.type === 'ONE_TIME' ? '1회성' : goal.intervalMonths % 12 === 0 ? `${goal.intervalMonths / 12}년마다` : `${goal.intervalMonths}개월마다`;
+  const monthly = `월 ${sub ? '' : '약 '}${shortWon(expectedMonthly)}`; // 구독은 월 금액 그대로
+  const [y, m, d] = (goal.resumeDate ?? '').split('-').map(Number);
+  return [
+    group && `${group.name} 그룹`,
+    sub ? '구독' : `${shortWon(goal.amount)} · ${every} · ${formatDate(dueDate)}`,
+    goal.resumeDate ? `${y}.${m}.${d}부터 ${monthly}` : `지금 시작하면 ${monthly}`,
+  ].filter(Boolean).join(' · ');
 }
 
 const ym = (d: string) => `${Number(d.slice(0, 4))}.${Number(d.slice(5, 7))}`;
@@ -112,7 +126,9 @@ export function GoalsPage() {
             <input
               type="checkbox"
               checked={unit.group.combined}
-              onChange={(e) => saveGoalGroup(uid, { ...unit.group, combined: e.target.checked }, unit.members.map((m) => m.goal.id), data.savingsGoals)}
+              onChange={(e) => saveGoalGroup(uid, { ...unit.group, combined: e.target.checked }, 
+                // 화면에 없는 목표(쉬는 중·완료)도 그룹에 그대로 둔다
+                data.savingsGoals.filter((g) => g.groupId === unit.group.id).map((g) => g.id), data.savingsGoals)}
             />
             하나로 계산
           </label>
@@ -144,6 +160,7 @@ export function GoalsPage() {
       )}
       <div className="goal-actions">
         <button className="small-button" onClick={() => complete(account, unit.members.map((m) => m.goal))}>그룹 구매 완료</button>
+        <button className="small-button" onClick={() => setDialog({ kind: 'pause-group', unit })}>쉬기</button>
         <button className="small-button" onClick={() => setDialog({ kind: 'group', accountId: account.id, existing: unit.group })}>그룹 편집</button>
       </div>
     </div>
@@ -176,7 +193,7 @@ export function GoalsPage() {
           </section>
           <div className="grid-2">
             {data.savings.map((s) => {
-              const oneTimeCount = s.goals.filter((g) => g.goal.type === 'ONE_TIME').length;
+              const oneTimeCount = [...s.goals, ...s.paused].filter((g) => g.goal.type === 'ONE_TIME').length;
               const open = showCompleted.has(s.account.id);
               return (
                 <Card
@@ -202,9 +219,22 @@ export function GoalsPage() {
                       ))}
                     </div>
                   )}
-                  {s.units.length === 0 && <p className="muted small">목표가 없습니다.</p>}
+                  {s.units.length === 0 && s.paused.length === 0 && <p className="muted small">목표가 없습니다.</p>}
                   {s.units.map((u) => (u.kind === 'single' ? goalRow(s.account, u.progress) : groupBlock(s.account, u)))}
                   {s.unallocated > 0 && <p className="muted small">목표에 배분하고 남은 잔액 {won(s.unallocated)}</p>}
+                  {s.paused.length > 0 && (
+                    <div>
+                      <p className="muted small">쉬는 목표 ({s.paused.length})</p>
+                      {s.paused.map((p) => (
+                        <div key={p.goal.id} className="completed-row">
+                          <button className="member-row" onClick={() => setDialog({ kind: 'goal', accountId: s.account.id, existing: p.goal })}>
+                            <span>{p.goal.name} <span className="muted small">· {pausedText(p)}</span></span>
+                          </button>
+                          <button className="small-button" onClick={() => pauseGoals(uid, [p.goal], false, null)}>다시 모으기</button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <div className="toggle-row">
                     <button className="text-button" onClick={() => setDialog({ kind: 'goal', accountId: s.account.id, existing: null })}>+ 목표 추가</button>
                     {oneTimeCount >= 2 && (
@@ -250,6 +280,9 @@ export function GoalsPage() {
       {dialog?.kind === 'account' && <SavingsAccountForm existing={dialog.existing} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'goal' && <GoalForm accountId={dialog.accountId} existing={dialog.existing} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'group' && <GroupForm accountId={dialog.accountId} existing={dialog.existing} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'pause-group' && (
+        <PauseGroupForm name={dialog.unit.group.name} dueDate={dialog.unit.dueDate} goals={dialog.unit.members.map((m) => m.goal)} onClose={() => setDialog(null)} />
+      )}
       {dialog?.kind === 'spend' && (
         <SpendForm
           goal={dialog.goal}

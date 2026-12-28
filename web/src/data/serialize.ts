@@ -78,6 +78,8 @@ export function savingsGoalDoc(g: SavingsGoal) {
     lastSpentDate: g.lastSpentDate,
     spentDates: g.spentDates,
     completedDate: g.completedDate,
+    // 쉬는 목표 (v2.29): 쉴 때만 저장한다
+    ...(g.paused ? { paused: true, ...(g.resumeDate !== null ? { resumeDate: g.resumeDate } : {}) } : {}),
   };
 }
 

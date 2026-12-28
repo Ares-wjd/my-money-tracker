@@ -1,6 +1,6 @@
 // core GoalCalculatorTest 와 같은 케이스.
 import { describe, expect, it } from 'vitest';
-import { savingsBalance } from '../model';
+import { isPaused, savingsBalance } from '../model';
 import { monthlyPayment, monthlyRate, monthsUntil, nextDueDate, recordSpending, subscriptionEnded, subscriptionNextDate, subscriptionStatus, summarizeSavings } from './goals';
 import type { SavingsGoalGroup } from '../model';
 import { goal, savingsAccount } from './testData';
@@ -176,5 +176,54 @@ describe('구독 목표', () => {
     expect(s.lastDate).toBe('2026-12-08');
     expect(subscriptionEnded(g, '2026-12-31')).toBe(false);
     expect(subscriptionEnded(g, '2027-01-01')).toBe(true);
+  });
+});
+
+// 쉬는 목표 (v2.29, core GoalCalculatorTest 와 같은 케이스)
+describe('쉬는 목표', () => {
+  it('시작할 날까지 계산에서 빠지고 그날부터 저절로 돌아온다', () => {
+    const account = savingsAccount({ id: 'a', name: 'IT', subAccounts: [{ name: 'CMA', number: '', balance: 3_000_000 }] });
+    const near = goal({ id: 'near', accountId: 'a', name: '노트북', amount: 2_000_000, dueDate: '2028-12-01' });
+    const far = goal({ id: 'far', accountId: 'a', name: '차', amount: 12_000_000, dueDate: '2034-01-01', paused: true, resumeDate: '2029-01-01' });
+    const sub = goal({ id: 'sub', accountId: 'a', name: 'OTT', type: 'SUBSCRIPTION', amount: 17_000, dueDate: '2025-05-03', intervalMonths: 0, paused: true });
+    const summary = summarizeSavings(account, [sub, far, near], today);
+    expect(summary.goals.map((g) => g.goal.id)).toEqual(['near']);
+    expect(summary.units.length).toBe(1);
+    expect(summary.totalMonthlyPayment).toBe(0);
+    expect(summary.totalGoalAmount).toBe(2_000_000);
+    expect(summary.unallocated).toBeCloseTo(1_000_000, 6);
+    expect(summary.paused.map((p) => p.goal.id)).toEqual(['far', 'sub']);
+    expect(summary.paused[0].expectedMonthly).toBeCloseTo(200_000, 6);
+    expect(summary.paused[1].expectedMonthly).toBe(17_000);
+
+    expect(isPaused(far, '2028-12-31')).toBe(true);
+    expect(isPaused(far, '2029-01-01')).toBe(false);
+    const resumed = summarizeSavings({ ...account, subAccounts: [] }, [far], '2029-01-01');
+    expect(resumed.totalMonthlyPayment).toBeCloseTo(200_000, 6);
+    expect(resumed.paused).toEqual([]);
+  });
+
+  it('그룹은 쉬지 않는 목표만 합산한다', () => {
+    const account = savingsAccount({ id: 'a', name: 'IT' });
+    const group: SavingsGoalGroup = { id: 'grp', accountId: 'a', name: 'IT 세트', dueDate: '2027-10-08', combined: true, createdAt: 1 };
+    const pc = goal({ id: 'pc', accountId: 'a', name: 'PC', amount: 6_000_000, dueDate: '2028-11-30', groupId: 'grp' });
+    const nas = goal({ id: 'nas', accountId: 'a', name: 'NAS', amount: 3_000_000, dueDate: '2030-01-01', groupId: 'grp', paused: true });
+    const summary = summarizeSavings(account, [pc, nas], today, [group]);
+    const unit = summary.units[0];
+    if (unit.kind !== 'group' || unit.combined === null) throw new Error('그룹이어야 함');
+    expect(unit.combined.amount).toBe(6_000_000);
+    expect(summary.totalMonthlyPayment).toBeCloseTo(500_000, 6);
+    expect(summary.paused[0].group?.id).toBe('grp');
+    expect(summary.paused[0].expectedMonthly).toBeCloseTo(250_000, 6);
+    expect(summarizeSavings(account, [{ ...pc, paused: true }, nas], today, [group]).units).toEqual([]);
+  });
+
+  it('완료한 목표·끝난 구독은 쉬는 목표가 아니다', () => {
+    const account = savingsAccount({ id: 'a', name: 'IT' });
+    const done = goal({ id: 'd', accountId: 'a', name: '모니터', amount: 400, dueDate: '2026-11-08', completedDate: today, paused: true });
+    const ended = goal({ id: 'e', accountId: 'a', name: '끝난 구독', type: 'SUBSCRIPTION', amount: 10, dueDate: '2025-01-20', intervalMonths: 12, paused: true });
+    const summary = summarizeSavings(account, [done, ended], today);
+    expect(summary.paused).toEqual([]);
+    expect(summary.completed.map((g) => g.id).sort()).toEqual(['d', 'e']);
   });
 });

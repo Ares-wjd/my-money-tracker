@@ -224,4 +224,60 @@ class GoalCalculatorTest {
         assertEquals(false, GoalCalculator.subscriptionEnded(goal, LocalDate.of(2026, 12, 31)))
         assertEquals(true, GoalCalculator.subscriptionEnded(goal, LocalDate.of(2027, 1, 1)))
     }
+
+    // ---------------------------------------------------------------- 쉬는 목표 (v2.29, 웹 goals.test.ts 와 같은 케이스)
+
+    @Test
+    fun pausedGoalsAreLeftOutUntilResumeDate() {
+        val account = SavingsAccount(id = "a", name = "IT", subAccounts = listOf(SavingsSubAccount("CMA", balance = 3_000_000.0)))
+        val near = SavingsGoal(id = "near", accountId = "a", name = "노트북", amount = 2_000_000.0, dueDate = LocalDate.of(2028, 12, 1))
+        val far = SavingsGoal(id = "far", accountId = "a", name = "차", amount = 12_000_000.0, dueDate = LocalDate.of(2034, 1, 1),
+            paused = true, resumeDate = LocalDate.of(2029, 1, 1))
+        val sub = SavingsGoal(id = "sub", accountId = "a", name = "OTT", type = GoalType.SUBSCRIPTION, amount = 17_000.0,
+            dueDate = LocalDate.of(2025, 5, 3), intervalMonths = 0, paused = true)
+        val summary = GoalCalculator.summarize(account, listOf(sub, far, near), today)
+        assertEquals(listOf("near"), summary.goals.map { it.goal.id })
+        assertEquals(1, summary.units.size)
+        assertEquals(0.0, summary.totalMonthlyPayment, 1e-9)
+        assertEquals(2_000_000.0, summary.totalGoalAmount, 1e-9)
+        assertEquals(1_000_000.0, summary.unallocated, 1e-6)
+        // 시작할 날이 있는 목표 먼저. 2029-01-01 부터 60개월 → 월 20만원, 구독은 월 금액
+        assertEquals(listOf("far", "sub"), summary.paused.map { it.goal.id })
+        assertEquals(200_000.0, summary.paused[0].expectedMonthly, 1e-6)
+        assertEquals(17_000.0, summary.paused[1].expectedMonthly, 1e-9)
+
+        // 시작할 날 하루 전까지 쉬고, 당일부터 저절로 다시 계산한다
+        assertEquals(true, far.isPaused(LocalDate.of(2028, 12, 31)))
+        assertEquals(false, far.isPaused(LocalDate.of(2029, 1, 1)))
+        val resumed = GoalCalculator.summarize(account.copy(subAccounts = emptyList()), listOf(far), LocalDate.of(2029, 1, 1))
+        assertEquals(200_000.0, resumed.totalMonthlyPayment, 1e-6)
+        assertTrue(resumed.paused.isEmpty())
+    }
+
+    @Test
+    fun groupCountsOnlyMembersNotPaused() {
+        val account = SavingsAccount(id = "a", name = "IT")
+        val group = SavingsGoalGroup(id = "grp", accountId = "a", name = "IT 세트", dueDate = LocalDate.of(2027, 10, 8), createdAt = created)
+        val pc = SavingsGoal(id = "pc", accountId = "a", name = "PC", amount = 6_000_000.0, dueDate = LocalDate.of(2028, 11, 30), groupId = "grp")
+        val nas = SavingsGoal(id = "nas", accountId = "a", name = "NAS", amount = 3_000_000.0, dueDate = LocalDate.of(2030, 1, 1), groupId = "grp", paused = true)
+        val summary = GoalCalculator.summarize(account, listOf(pc, nas), today, listOf(group))
+        assertEquals(6_000_000.0, (summary.units.single() as GoalUnit.Group).combined!!.amount, 1e-9)
+        assertEquals(500_000.0, summary.totalMonthlyPayment, 1e-6)
+        // 쉬는 목표의 예상 금액은 그룹 날짜 기준 (12개월)
+        assertEquals("grp", summary.paused.single().group?.id)
+        assertEquals(250_000.0, summary.paused.single().expectedMonthly, 1e-6)
+        // 모두 쉬면 그룹 칸이 없다
+        assertTrue(GoalCalculator.summarize(account, listOf(pc.copy(paused = true), nas), today, listOf(group)).units.isEmpty())
+    }
+
+    @Test
+    fun completedOrEndedGoalsAreNotPaused() {
+        val account = SavingsAccount(id = "a", name = "IT")
+        val done = SavingsGoal(id = "d", accountId = "a", name = "모니터", amount = 400.0, dueDate = today.plusMonths(1), completedDate = today, paused = true)
+        val ended = SavingsGoal(id = "e", accountId = "a", name = "끝난 구독", type = GoalType.SUBSCRIPTION, amount = 10.0,
+            dueDate = LocalDate.of(2025, 1, 20), intervalMonths = 12, paused = true)
+        val summary = GoalCalculator.summarize(account, listOf(done, ended), today)
+        assertTrue(summary.paused.isEmpty())
+        assertEquals(setOf("d", "e"), summary.completed.map { it.id }.toSet())
+    }
 }

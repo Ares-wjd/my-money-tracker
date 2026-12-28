@@ -41,6 +41,11 @@ describe('Firestore 저장 형식', () => {
     expect(toSavingsGoal('g1', savingsGoalDoc(spent))).toEqual(spent);
     const done = goal({ id: 'g2', accountId: 's1', name: 'PC', amount: 6_000_000, dueDate: '2028-11-30', createdAt: 5, groupId: 'grp', completedDate: '2026-10-11' });
     expect(toSavingsGoal('g2', savingsGoalDoc(done))).toEqual(done);
+    // 쉬는 목표 (v2.29): 쉴 때만 저장, 다시 읽어도 같다
+    expect('paused' in savingsGoalDoc(g) || 'resumeDate' in savingsGoalDoc(g)).toBe(false);
+    const paused = { ...g, paused: true, resumeDate: '2027-01-01' };
+    expect(toSavingsGoal('g1', savingsGoalDoc(paused))).toEqual(paused);
+    expect(toSavingsGoal('g1', savingsGoalDoc({ ...paused, resumeDate: null }))).toEqual({ ...paused, resumeDate: null });
 
     const t = { id: 't1', name: 'ISA 자산배분', accountIds: ['a1'], targets: { 'KR:360750': 40, CASH: 10 }, includeCash: true, threshold: 2.5, relative: 25, upper: { threshold: 10, relative: 50 }, createdAt: 7, excluded: ['KR:005930'], names: { 'US:QQQM': 'Invesco QQQM' }, units: { 'US:VOO': 1000 }, prices: { 'manual-kr:x1': 50000 }, noBuy: ['manual-kr:x1'] };
     expect(toAllocationTarget('t1', allocationTargetDoc(t))).toEqual(t);

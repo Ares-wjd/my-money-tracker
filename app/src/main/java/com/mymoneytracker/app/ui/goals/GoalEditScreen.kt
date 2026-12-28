@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -111,6 +112,9 @@ private fun GoalForm(
     // 구독 (v2.19): 끝 없음이면 기간 0
     var endless by rememberSaveable { mutableStateOf(initial?.type == GoalType.SUBSCRIPTION && initial.intervalMonths == 0) }
     val subscription = type == GoalType.SUBSCRIPTION
+    // 쉬는 목표 (v2.29): 시작할 날이 지나 저절로 켜진 목표는 꺼진 스위치로 보여준다
+    var paused by rememberSaveable { mutableStateOf(initial?.isPaused(LocalDate.now()) == true) }
+    var resumeDay by rememberSaveable { mutableStateOf(initial?.takeIf { it.isPaused(LocalDate.now()) }?.resumeDate?.toEpochDay()) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
 
     val amount = MoneyFormat.parseDecimal(amountText)
@@ -121,6 +125,7 @@ private fun GoalForm(
         amount == null || amount <= 0 -> if (subscription) "월 금액을 입력하세요." else "목표 금액을 입력하세요."
         type == GoalType.RECURRING && (interval == null || interval !in 1..600) -> "반복 주기(1~600개월)를 입력하세요."
         subscription && !endless && (interval == null || interval !in 1..600) -> "구독 기간(1~600개월)을 입력하세요."
+        paused -> resumeProblem(resumeDay?.let(LocalDate::ofEpochDay), LocalDate.ofEpochDay(day).takeIf { !subscription })
         else -> null
     }
     val valid = problem == null
@@ -187,6 +192,18 @@ private fun GoalForm(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("지금은 모으지 않기", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "이번 달 넣을 금액과 잔액 배분에서 빼고 \"쉬는 목표\"에 모아 둡니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = paused, onCheckedChange = { paused = it }, modifier = Modifier.padding(start = 8.dp))
+        }
+        if (paused) ResumeDateField(resumeDay?.let(LocalDate::ofEpochDay), { resumeDay = it?.toEpochDay() })
         problem?.let { WarningText(it) }
         Button(
             onClick = {
@@ -212,6 +229,8 @@ private fun GoalForm(
                         completedDate = if (type == GoalType.ONE_TIME) initial?.completedDate else null,
                         lastSpentDate = if (type == GoalType.RECURRING) initial?.lastSpentDate else null,
                         spentDates = if (type == GoalType.RECURRING) initial?.spentDates.orEmpty() else emptyList(),
+                        paused = paused,
+                        resumeDate = if (paused) resumeDay?.let(LocalDate::ofEpochDay) else null,
                     ),
                 )
             },

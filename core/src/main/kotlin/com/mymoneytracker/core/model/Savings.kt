@@ -55,8 +55,15 @@ data class SavingsGoal(
     val spentDates: List<LocalDate> = emptyList(),
     /** 1회성 목표: 구매 완료한 날. 있으면 배분·납입 계산에서 뺀다. */
     val completedDate: LocalDate? = null,
+    /** 쉬는 목표 (v2.29): 켜져 있으면 [resumeDate] 전까지 배분·납입 계산에서 뺀다. */
+    val paused: Boolean = false,
+    /** 쉬는 목표를 저절로 다시 모으기 시작할 날. 없으면 직접 켤 때까지 쉰다. */
+    val resumeDate: LocalDate? = null,
 ) {
     val completed: Boolean get() = type == GoalType.ONE_TIME && completedDate != null
+
+    /** [today] 에 쉬고 있는지 (시작할 날 당일부터는 다시 모은다). */
+    fun isPaused(today: LocalDate): Boolean = paused && !completed && (resumeDate == null || today.isBefore(resumeDate))
 }
 
 /** 함께 살 1회성 목표들의 묶음 (예: IT 세트 = PC + NAS). 목표는 [SavingsGoal.groupId] 로 연결한다. */
